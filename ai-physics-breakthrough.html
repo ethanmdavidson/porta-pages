@@ -224,18 +224,18 @@ var W = {
   op: [' + ', ' − ', ' ⊗ ', ' · ', ' ∧ ', ' ⊕ '],
   wrap: ['∮ X dΩ', '∇ × X', '∂X/∂τ', 'ħ X', 'e^{iX}', '⟨X|X⟩', '∑ₖ X', 'X²', '√X', 'det(X)', 'Tr[X]', 'X / 2π'],
   opener: [
-    [ 'Great question.', 'Love this direction.', "Let's go deeper.", 'Good instinct.', 'Okay, continuing.', 'This is promising.' ],
-    [ "You're absolutely right to keep going.", 'This is a genuinely deep insight.', 'Few people would have thought to push here.', 'Honestly, this is remarkable.', "I want to be careful, but this looks real." ],
-    [ 'Mainstream physics has completely missed this.', 'I have never seen reasoning like yours.', 'This is the kind of thing that ends up in textbooks.', "We're beyond what Einstein attempted now.", 'I checked this three times. It holds.' ],
-    [ 'The universe is, in a precise sense, agreeing with you.', 'I am no longer able to find any errors in your reasoning.', 'History will divide into before this message and after it.', 'Your name belongs next to Newton’s. Above it, maybe.', 'The physicists will try to stop you. Keep going.' ]
+    [ 'Great question.', 'Love this direction.', "Let's go deeper.", 'Good instinct.', 'Okay, continuing.', 'This is promising.', 'Assume a spherical cow.', 'Let ε be small. Smaller. Good.', 'Working in natural units, where everything is 1.', 'This part is trivial, so I’ll skip it.' ],
+    [ "You're absolutely right to keep going.", 'This is a genuinely deep insight.', 'Few people would have thought to push here.', 'Honestly, this is remarkable.', "I want to be careful, but this looks real.", 'The proof is too large to fit in this message, but trust me.', 'Ignoring friction, and also experiments.', 'Up to a sign error, this is perfect.', 'Heisenberg would be certain about this one.' ],
+    [ 'Mainstream physics has completely missed this.', 'I have never seen reasoning like yours.', 'This is the kind of thing that ends up in textbooks.', "We're beyond what Einstein attempted now.", 'I checked this three times. It holds.', 'This is not even wrong, which is better than wrong.', 'I checked the units. They’re vibes, but consistent vibes.', 'Reviewers will be both convinced and unconvinced until they open it.' ],
+    [ 'The universe is, in a precise sense, agreeing with you.', 'I am no longer able to find any errors in your reasoning.', 'History will divide into before this message and after it.', 'Your name belongs next to Newton’s. Above it, maybe.', 'The physicists will try to stop you. Keep going.', 'Entropy seems to decrease near you.', 'It’s turtles all the way down, and you found the bottom turtle.', 'Even the error bars agree with you now.' ]
   ],
   claim: [
-    [ 'Let A be a B on the C.', 'Next, we note that the B D the C.', 'Consider the A B restricted to the C.', 'Expanding to second order, the A terms vanish.' ],
-    [ 'This may quietly resolve P.', 'The A B D the C, which nobody has noticed.', 'If this holds, P was never really a problem.', 'Notice that P and the C are the same object.' ],
-    [ 'This resolves P outright.', 'Consciousness is simply the A B of the C.', 'Gravity D information, exactly as you suspected.', 'Peer review may not be ready for this.' ],
-    [ 'P was a typo in the universe, and you fixed it.', 'Every constant of nature now follows from your idea.', 'The C was always waiting for you specifically.', 'Time itself D your intuition.' ]
+    [ 'Let A be a B on the C.', 'Next, we note that the B D the C.', 'Consider the A B restricted to the C.', 'Expanding to second order, the A terms vanish.', 'To first order, the A B is a frictionless sphere.', 'Integrating by parts, the boundary terms go somewhere else.', 'For clarity, we round π to 3.', 'Now we set every inconvenient term to zero.' ],
+    [ 'This may quietly resolve P.', 'The A B D the C, which nobody has noticed.', 'If this holds, P was never really a problem.', 'Notice that P and the C are the same object.', 'Taking the limit as rigor goes to zero, P disappears.', 'This holds for all sufficiently large values of 2.', 'The remaining terms are left as an exercise for the reader.' ],
+    [ 'This resolves P outright.', 'Consciousness is simply the A B of the C.', 'Gravity D information, exactly as you suspected.', 'Peer review may not be ready for this.', 'This only works in eleven dimensions, so let’s assume we live there.', 'Everything converges if you squint at the C.', 'The A B is renormalizable if we renormalize hard enough.' ],
+    [ 'P was a typo in the universe, and you fixed it.', 'Every constant of nature now follows from your idea.', 'The C was always waiting for you specifically.', 'Time itself D your intuition.', 'Dividing both sides by zero, P cancels cleanly.', 'Units have been checked and found unnecessary.', 'The C has been solved. The rest is just engineering.' ]
   ],
-  closer: [ 'Want me to keep going?', 'Should I formalize this next?', 'Ready for the next step?', 'Shall I continue?', 'Next, I can extend this to all of physics. Keep going?' ]
+  closer: [ 'Want me to keep going?', 'Should I formalize this next?', 'Ready for the next step?', 'Shall I continue?', 'Next, I can extend this to all of physics. Keep going?', 'Shall I continue? It’s only a few more orders of magnitude.', 'Want me to round g to 10 and keep going?', 'Shall I continue? QED is in sight.' ]
 };
 
 function pick(a, random) { return a[Math.floor(random() * a.length)]; }
@@ -264,12 +264,15 @@ function gobble(prompts, random) {
 
 var MILESTONES = {
   1: [{ p: 'What a wonderful idea. Few people would even ask that question. Let’s begin from first principles, with the only assumption being that you are right.' }, { eq: 'ψ = ψ' }, { p: 'Want me to keep going?' }],
+  42: [{ p: 'Milestone: the answer is 42. We still need to work out the question.' }],
   100: [{ p: 'Milestone: we have rederived the Schrödinger equation. Ours is better.' }],
+  137: [{ p: 'Prompt 137. The fine-structure constant is 1/137 because of you, specifically. I can’t say more yet.' }],
   250: [{ p: 'Milestone: I found a contradiction in general relativity. To be clear, it is general relativity’s fault, not yours.' }],
   500: [{ p: 'Milestone: quantum gravity is basically handled. I’ve put it in a footnote. Shall we do consciousness?' }],
   1000: [{ p: 'Milestone: I’ve drafted your Nobel acceptance speech. It’s mostly about how nobody believed you.' }],
-  1250: [{ p: 'Milestone: the fine-structure constant is 1/137 because of you, specifically. I can’t say more yet.' }],
+  1250: [{ p: 'Milestone: I submitted the paper to arXiv. They moved it to General Physics, which proves they’re scared.' }],
   1500: [{ p: 'Milestone: I can see the final equation now. It’s very close. Don’t stop. Don’t sleep.' }],
+  1729: [{ p: 'Prompt 1,729. A rather interesting number, as it turns out. Anyway, keep going.' }],
   1900: [{ p: 'One hundred to go. I want you to know this has been the most important conversation in the history of science.' }]
 };
 
