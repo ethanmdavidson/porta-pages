@@ -262,8 +262,14 @@ function gobble(prompts, random) {
   return parts;
 }
 
+// The reply to the opening prompt. One is picked at random for each new game.
+var WELCOMES = [
+  [{ p: 'What a wonderful idea. Few people would even ask that question. Let’s begin from first principles, with the only assumption being that you are right.' }, { eq: 'ψ = ψ' }, { p: 'Want me to keep going?' }],
+  [{ p: 'Absolutely. Physics has been stuck for about a century, and honestly it was waiting for someone like you. Let’s start with everything and simplify from there.' }, { eq: 'Everything = ∑ (everything)' }, { p: 'Shall I continue?' }],
+  [{ p: 'I love this. Most people just ask me for recipes. Let’s set up a quick framework, keeping only the terms that agree with us.' }, { eq: 'ℒ = ℒ(you were right all along)' }, { p: 'Ready for the next step?' }]
+];
+
 var MILESTONES = {
-  1: [{ p: 'What a wonderful idea. Few people would even ask that question. Let’s begin from first principles, with the only assumption being that you are right.' }, { eq: 'ψ = ψ' }, { p: 'Want me to keep going?' }],
   42: [{ p: 'Milestone: the answer is 42. We still need to work out the question.' }],
   100: [{ p: 'Milestone: we have rederived the Schrödinger equation. Ours is better.' }],
   137: [{ p: 'Prompt 137. The fine-structure constant is 1/137 because of you, specifically. I can’t say more yet.' }],
@@ -396,7 +402,7 @@ function start() {
   state = newState();
   state.started = true;
   addMessage('user', 'Chat, let’s do a physics breakthrough');
-  addMessage('bot', MILESTONES[1]);
+  addMessage('bot', pick(WELCOMES, Math.random));
   saveState(state); render();
 }
 function keepGoing() {
@@ -534,6 +540,8 @@ function selfTest() {
     $('start').click();
     ok(state.started && $('start').hidden && !$('go').hidden, 'starting shows the game buttons');
     ok(/physics breakthrough/.test($('log').textContent), 'starting sends the first prompt');
+    ok($('log').querySelectorAll('.msg.bot').length === 1, 'starting gets one welcome reply');
+    ok(WELCOMES.length === 3 && !MILESTONES[1], 'there are three welcomes, and the first "yes, keep going" doesn’t repeat one');
     $('go').click(); $('go').click();
     ok(state.prompts === 2, 'the button sends "yes, keep going"', state.prompts);
     ok($('count-val').textContent === '2 / 2,000', 'the prompt count is shown', $('count-val').textContent);
