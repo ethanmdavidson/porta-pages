@@ -154,9 +154,9 @@
 /* ===================== RULES ===================== */
 var GOAL = 2000;
 var RULES = {
-  promptMinutes: 1, debtPerPrompt: 0.25,
+  promptMinutes: 1, debtPerPrompt: 0.75,
   // Psychosis per prompt: a base rate, plus more the shorter you are on sleep.
-  psychPerPrompt: 0.04, psychFromDebt: 0.1,
+  psychPerPrompt: 0.12, psychFromDebt: 0.3,
   coffeeMinutes: 10, coffeeDebt: -25, coffeePsych: 5,
   sleepMinutes: 8 * 60, sleepPsych: -40,
   collapseMinutes: 12 * 60,
