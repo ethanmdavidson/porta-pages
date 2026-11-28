@@ -309,8 +309,11 @@ function finishTyping() {
 function typeStep() {
   if (!typing) return;
   typing.shown += Math.max(3, Math.ceil(typing.total / 24));
-  var left = typing.shown;
+  var left = typing.shown, log = $('log');
+  // The reply grows as it types, so keep the newest line in view, unless the reader has scrolled up.
+  var atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   typing.nodes.forEach(function (n) { var k = Math.max(0, Math.min(n[1].length, left)); n[0].textContent = n[1].slice(0, k); left -= n[1].length; });
+  if (atBottom) log.scrollTop = log.scrollHeight;
   if (typing.shown >= typing.total) typing = null;
   else requestAnimationFrame(typeStep);
 }
