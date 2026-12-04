@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<!--
+  Slit-scan camera
+
+  Live slit-scan photography with your camera. Every frame of video
+  becomes a slice of the picture, so time turns into space: still things
+  smear into stripes and moving things stretch, squash and bend.
+
+  Press Start camera and allow the camera when the browser asks. If you
+  can't or would rather not, Use a video file runs the same effects on a
+  video from your device. There are two effects:
+
+  - Slit scan takes a thin strip of each frame at the slit and lays the
+    strips side by side, like a photo-finish camera. Set the slit's
+    orientation and position (the line on the small camera view shows
+    where it is), how many pixels each frame adds, which way the picture
+    moves, and whether it scrolls past or sweeps across like a scanner.
+  - Time warp keeps the last few seconds of frames and shows each part of
+    the picture from a different moment, so one edge is now and the
+    opposite edge (or the centre, or the corners) is the past. Set where
+    the past is, how far back it goes, and whether the delay changes
+    smoothly or in bands.
+
+  Freeze stops time so you can look, keep changing how a frozen time warp
+  is shown, and save it. Save downloads a PNG of the picture, and
+  Record (where the browser supports it) downloads a video of it. Space
+  freezes and unfreezes. Clear starts the picture over. Detail sets the
+  size of the picture; lower it if things run slowly, or for a longer time
+  warp, since all of its frames have to fit in graphics memory.
+
+  Nothing leaves your device: the video is processed on your graphics card
+  and kept only in memory. Settings are saved in this browser.
+
+  The camera needs a secure page: https, localhost, or (in most browsers)
+  this file opened from disk. It needs WebGL 2, which every current
+  browser has.
+
+  Open this file with #test at the end of the URL to run the built-in
+  self-test, which renders synthetic frames through the real graphics
+  pipeline and needs no camera, and show the results on the page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slit-scan camera</title>
+<meta name="description" content="Live slit-scan and time-warp effects on your camera, all on your device.">
+<style>
+  :root {
+    --paper: #f5f6f4; --panel: #ffffff; --ink: #1c2733; --ink-2: #4a5561; --rule: #d5dad6;
+    --link: #2b5c8a; --accent: #2b5c8a; --on-accent: #ffffff; --seg: #e7eae6;
+    --pass-bg: #e3f2e9; --pass: #1f6b43; --fail-bg: #f8e3e3; --fail: #9b2c2c;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --paper: #151a20; --panel: #1d242c; --ink: #e6eaee; --ink-2: #b8c0c8; --rule: #2e363f;
+    --link: #7fb0dc; --accent: #7fb0dc; --on-accent: #10161c; --seg: #262e37;
+    --pass-bg: #1e3a2d; --pass: #6cc49a; --fail-bg: #44262b; --fail: #e08a96;
+  } }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .app { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; }
+
+  /* The picture stays in view while the controls scroll under it on a phone. */
+  .stage {
+    position: sticky; top: 0; z-index: 1; height: 58dvh; overflow: hidden;
+    background: #000; color: #f2f4f5;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  #out { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .inset {
+    position: absolute; right: max(10px, env(safe-area-inset-right)); bottom: 10px;
+    width: 26%; max-width: 220px; min-width: 96px;
+    border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 4px; overflow: hidden; background: #000;
+  }
+  /* Kept in the layout when hidden, since some browsers stop decoding a video that isn't rendered. */
+  .inset.off { opacity: 0; pointer-events: none; }
+  .inset video { display: block; width: 100%; height: auto; }
+  .inset video.mirror { transform: scaleX(-1); }
+  #slit-line { position: absolute; background: #ff3b30; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
+  #slit-line.v { top: 0; bottom: 0; width: 2px; margin-left: -1px; }
+  #slit-line.h { left: 0; right: 0; height: 2px; margin-top: -1px; }
+  .start {
+    position: absolute; inset: 0; display: grid; place-content: center; gap: 0.75rem;
+    padding: 1.25rem; text-align: center; background: #0c1014; overflow-y: auto;
+  }
+  .start h1 { margin: 0; font-size: 1.625rem; }
+  .start p { margin: 0 auto; max-width: 30rem; color: #c3cbd2; }
+  .start .row { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+  .start .error { color: #ffb4b4; background: #3a1c20; border: 1px solid #7a3a40; border-radius: 8px; padding: 0.625rem 0.875rem; text-align: left; }
+  .start .error strong { display: block; color: #ffd6d6; }
+  .start .fine { font-size: 0.875rem; color: #9aa4ad; }
+  .banner {
+    position: absolute; left: 10px; right: 10px; top: max(10px, env(safe-area-inset-top)); margin: 0;
+    padding: 0.5rem 0.75rem; border-radius: 8px; background: rgba(20, 24, 28, 0.88); color: #f2f4f5; font-size: 0.9375rem;
+  }
+
+  .panel {
+    padding: 1rem max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    display: grid; gap: 1rem; align-content: start;
+  }
+  .actions { display: flex; gap: 0.5rem; }
+  .actions button { flex: 1 1 0; padding-left: 0.5rem; padding-right: 0.5rem; }
+  button, .button {
+    font: inherit; font-size: 0.9375rem; padding: 0.5rem 0.875rem; min-height: 2.5rem;
+    border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); color: var(--ink); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.primary, .start .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .start .button, .start button { background: #1d242c; border-color: #3a444f; color: #f2f4f5; }
+  .start button.primary { background: #7fb0dc; border-color: #7fb0dc; color: #10161c; }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.recording { background: #c62828; border-color: #c62828; color: #fff; }
+  button:focus-visible, .button:focus-within, select:focus-visible, input:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .stats { margin: 0; font-size: 0.875rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+  form { display: grid; gap: 1rem; margin: 0; }
+  fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 0.625rem; }
+  legend, .label { padding: 0; margin-bottom: 0.25rem; font-weight: 600; font-size: 0.9375rem; }
+  .group { display: grid; gap: 0.875rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+  .group h2 { margin: 0; font-size: 1rem; }
+  .seg { display: flex; flex-wrap: wrap; gap: 0; }
+  .seg legend { width: 100%; }
+  .seg label { flex: 1 1 0; min-width: max-content; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span {
+    display: block; padding: 0.4375rem 0.75rem; text-align: center; font-size: 0.9375rem; cursor: pointer;
+    background: var(--seg); border: 1px solid var(--rule); margin-left: -1px;
+  }
+  .seg label:first-of-type span { border-radius: 8px 0 0 8px; margin-left: 0; }
+  .seg label:last-of-type span { border-radius: 0 8px 8px 0; }
+  .seg input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .seg input:focus-visible + span { outline: 2px solid var(--link); outline-offset: 2px; position: relative; }
+  .field { display: grid; gap: 0.25rem; font-size: 0.9375rem; }
+  .field .top { display: flex; justify-content: space-between; gap: 0.5rem; }
+  .field .top span:first-child { font-weight: 600; }
+  output { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+  select { font: inherit; font-size: 0.9375rem; padding: 0.4375rem 0.5rem; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); color: var(--ink); width: 100%; }
+  .check { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9375rem; }
+  .check input { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--accent); }
+  .hint { margin: 0; font-size: 0.875rem; color: var(--ink-2); }
+  footer { font-size: 0.875rem; color: var(--ink-2); }
+  footer a { color: var(--link); }
+
+  @media (min-width: 56rem) {
+    .app { grid-template-rows: 100dvh; grid-template-columns: 1fr 22rem; }
+    .stage { height: 100dvh; }
+    .panel { height: 100dvh; overflow-y: auto; border-left: 1px solid var(--rule); }
+    .inset { width: 22%; }
+  }
+
+  #test-report { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-height: 40vh; overflow: auto; padding: 10px 14px; border: 1px solid; border-radius: 8px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #test-report.pass { background: var(--pass-bg); color: var(--pass); }
+  #test-report.fail { background: var(--fail-bg); color: var(--fail); }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="stage" aria-label="Picture">
+    <canvas id="out" width="0" height="0" aria-label="Slit-scan picture"></canvas>
+    <div class="inset off" id="inset">
+      <video id="video" muted playsinline autoplay aria-label="Camera view"></video>
+      <div id="slit-line" class="v" hidden></div>
+    </div>
+    <div class="start" id="start">
+      <h1>Slit-scan camera</h1>
+      <p>Every frame of video becomes a slice of the picture, so time turns into space. Move slowly, or wave something past the camera.</p>
+      <div class="error" id="start-error" role="alert" hidden><strong id="start-error-title"></strong><span id="start-error-detail"></span></div>
+      <div class="row">
+        <button type="button" class="primary" id="start-camera">Start camera</button>
+        <label class="button">Use a video file<input type="file" id="file" accept="video/*" hidden></label>
+      </div>
+      <p class="fine">Nothing leaves your device. Video is processed on your graphics card and kept only in memory.</p>
+    </div>
+    <p class="banner" id="banner" role="status" hidden></p>
+  </section>
+
+  <aside class="panel">
+    <div class="actions">
+      <button type="button" id="freeze" aria-pressed="false" disabled>Freeze</button>
+      <button type="button" id="clear" disabled>Clear</button>
+      <button type="button" id="save" disabled title="Save the picture as a PNG image">Save</button>
+      <button type="button" id="record" disabled hidden>Record</button>
+    </div>
+    <p class="stats" id="stats" aria-live="polite">Not started</p>
+
+    <form id="settings" autocomplete="off">
+      <fieldset class="seg">
+        <legend>Effect</legend>
+        <label><input type="radio" name="mode" value="scan"><span>Slit scan</span></label>
+        <label><input type="radio" name="mode" value="warp"><span>Time warp</span></label>
+      </fieldset>
+      <p class="hint" id="mode-hint"></p>
+
+      <div class="group" id="scan-opts">
+        <fieldset class="seg">
+          <legend>Slit</legend>
+          <label><input type="radio" name="slit" value="v"><span>Vertical</span></label>
+          <label><input type="radio" name="slit" value="h"><span>Horizontal</span></label>
+        </fieldset>
+        <label class="field"><span class="top"><span>Slit position</span><output id="slitPos-out"></output></span>
+          <input type="range" name="slitPos" min="0" max="1" step="0.005"></label>
+        <label class="field"><span class="top"><span>Speed</span><output id="speed-out"></output></span>
+          <input type="range" name="speed" min="1" max="16" step="1"></label>
+        <fieldset class="seg">
+          <legend>Display</legend>
+          <label><input type="radio" name="display" value="scroll"><span>Scroll</span></label>
+          <label><input type="radio" name="display" value="sweep"><span>Sweep</span></label>
+        </fieldset>
+        <fieldset class="seg">
+          <legend>Direction</legend>
+          <label><input type="radio" name="reverse" value="0"><span id="dir-fwd">Left to right</span></label>
+          <label><input type="radio" name="reverse" value="1"><span id="dir-rev">Right to left</span></label>
+        </fieldset>
+      </div>
+
+      <div class="group" id="warp-opts">
+        <label class="field"><span class="top"><span>The past is at the</span></span>
+          <select name="map">
+            <option value="bottom">Bottom</option>
+            <option value="top">Top</option>
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+            <option value="edges">Edges</option>
+            <option value="center">Centre</option>
+          </select></label>
+        <label class="field"><span class="top"><span>How far back</span><output id="frames-out"></output></span>
+          <input type="range" name="frames" min="10" max="240" step="10"></label>
+        <label class="field"><span class="top"><span>Bands</span><output id="bands-out"></output></span>
+          <input type="range" name="bands" min="1" max="32" step="1"></label>
+      </div>
+
+      <div class="group">
+        <h2>Source</h2>
+        <label class="field" id="camera-field" hidden><span class="top"><span>Camera</span></span>
+          <select id="camera"></select></label>
+        <label class="field"><span class="top"><span>Detail</span></span>
+          <select name="res">
+            <option value="320">Low (320 px)</option>
+            <option value="480">Medium (480 px)</option>
+            <option value="640">High (640 px)</option>
+            <option value="960">Very high (960 px)</option>
+          </select></label>
+        <label class="check"><input type="checkbox" name="mirror"> Mirror</label>
+        <label class="check"><input type="checkbox" name="inset"> Show camera view</label>
+        <div><button type="button" id="change-source" disabled>Stop and change source</button></div>
+      </div>
+    </form>
+
+    <footer>Part of <a href="https://github.com/ethanmdavidson/porta-pages">porta-pages</a>. Each app is one HTML file that works offline.</footer>
+  </aside>
+</div>
+
+<script>
+'use strict';
+
+/* ===================== SETTINGS ===================== */
+const DEFAULTS = Object.freeze({
+  mode: 'scan', slit: 'v', slitPos: 0.5, speed: 2, display: 'scroll', reverse: false,
+  map: 'bottom', frames: 90, bands: 1, res: 480, mirror: true, inset: true, camera: '',
+});
+const CHOICES = { mode: ['scan', 'warp'], slit: ['v', 'h'], display: ['scroll', 'sweep'], map: ['right', 'left', 'bottom', 'top', 'edges', 'center'], res: [320, 480, 640, 960] };
+const RANGES = { slitPos: [0, 1], speed: [1, 16], frames: [10, 240], bands: [1, 32] };
+const STORE_KEY = 'slit-scan.settings';
+// Graphics memory the time warp's frames may take. Phones run out well before desktops do.
+const WARP_BUDGET = 192 * 1024 * 1024;
+
+// Any object in, a complete and valid settings object out.
+function sanitize(o) {
+  o = o && typeof o === 'object' ? o : {};
+  const s = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    const d = DEFAULTS[k];
+    let v = o[k];
+    if (CHOICES[k]) {
+      if (typeof d === 'number') v = Number(v);
+      s[k] = CHOICES[k].includes(v) ? v : d;
+    } else if (RANGES[k]) {
+      v = Number(v);
+      if (!Number.isFinite(v)) { s[k] = d; continue; }
+      v = Math.min(RANGES[k][1], Math.max(RANGES[k][0], v));
+      s[k] = k === 'slitPos' ? v : Math.round(v);
+    } else {
+      s[k] = typeof v === typeof d ? v : d;
+    }
+  }
+  return s;
+}
+
+function loadSettings() {
+  try { return sanitize(JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch (e) { return sanitize({}); }
+}
+function saveSettings(s) {
+  // Mirroring follows the source (on for a front camera, off for a file), so it isn't kept.
+  const keep = Object.assign({}, s); delete keep.mirror;
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(keep)); } catch (e) { /* storage can be off; settings just won't stick */ }
+}
+
+// The size to process a w x h video at: the long side at most `long`, never larger than the video, even numbers.
+function fitSize(w, h, long) {
+  const k = Math.min(1, long / Math.max(w, h));
+  const even = (n) => Math.max(2, 2 * Math.round(n * k / 2));
+  return [even(w), even(h)];
+}
+
+// How many frames of w x h fit the time warp's memory budget.
+function maxFrames(w, h) {
+  return Math.max(RANGES.frames[0], Math.min(RANGES.frames[1], Math.floor(WARP_BUDGET / (w * h * 4))));
+}
+
+// What the graphics engine needs from the settings, to take in a frame and to draw the picture.
+function pushParams(s) {
+  // Scroll shows the newest pixels first along the time axis, which reverses each strip, and so does
+  // reversing the direction. Writing the strip flipped when exactly one of them applies keeps the
+  // pixels inside each strip the same way round as the camera's.
+  return { mirror: s.mirror, slit: s.slit, slitPos: s.slitPos, speed: s.speed, flip: (s.display === 'scroll') !== s.reverse };
+}
+function renderParams(s) {
+  return { slit: s.slit, reverse: s.reverse, scroll: s.display === 'scroll', map: s.map, bands: s.bands };
+}
+
+/* ===================== GRAPHICS ENGINE (WebGL 2) ===================== */
+// Two effects, both on the GPU:
+// - scan: each new frame writes a strip, sampled at the slit, into an accumulation texture at a cursor that
+//   wraps around. Drawing it either shows it as is (sweep) or rotated so the newest strip is at the edge (scroll).
+// - warp: each new frame goes into the next layer of a ring buffer (a texture array). Each pixel of the
+//   picture reads the layer from a delay that depends on where the pixel is.
+// Textures keep image rows top first, as the browser uploads them.
+const VERT = `#version 300 es
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const CAPTURE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec2 uOutSize;
+uniform bool uMirror, uStrip, uHoriz, uFlip;
+uniform float uSlit, uStripStart, uStripLen;
+out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uOutSize;
+  if (uStrip) {
+    float k = (uHoriz ? gl_FragCoord.y : gl_FragCoord.x) - uStripStart;
+    if (uFlip) k = uStripLen - k;
+    float across = uSlit + (k - uStripLen * 0.5) / (uHoriz ? uOutSize.y : uOutSize.x);
+    if (uHoriz) uv.y = across; else uv.x = across;
+  }
+  if (uMirror) uv.x = 1.0 - uv.x;
+  o = vec4(texture(uSrc, uv).rgb, 1.0);
+}`;
+
+const WARP_FS = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray uRing;
+uniform vec2 uSize;
+uniform float uHead, uN, uFilled, uBands;
+uniform int uMap;
+out vec4 o;
+void main() {
+  vec2 uv = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y) / uSize;
+  float f;
+  if (uMap == 0) f = uv.x;
+  else if (uMap == 1) f = 1.0 - uv.x;
+  else if (uMap == 2) f = uv.y;
+  else if (uMap == 3) f = 1.0 - uv.y;
+  else {
+    vec2 a = vec2(uSize.x / uSize.y, 1.0);
+    f = length((uv - 0.5) * a) / length(0.5 * a);
+    if (uMap == 5) f = 1.0 - f;
+  }
+  if (uBands >= 2.0) f = min(floor(f * uBands) / (uBands - 1.0), 1.0);
+  float d = clamp(f * (uN - 1.0), 0.0, uFilled - 1.0);
+  float d0 = floor(d);
+  float d1 = min(d0 + 1.0, uFilled - 1.0);
+  vec4 c0 = texture(uRing, vec3(uv, mod(uHead - d0 + uN, uN)));
+  vec4 c1 = texture(uRing, vec3(uv, mod(uHead - d1 + uN, uN)));
+  o = mix(c0, c1, d - d0);
+}`;
+
+const SCAN_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uAccum;
+uniform vec2 uSize;
+uniform bool uHoriz, uReverse, uScroll;
+uniform float uCursor;
+out vec4 o;
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
+  float len = uHoriz ? uSize.y : uSize.x;
+  float t = uHoriz ? px.y : px.x;
+  if (uReverse) t = len - t;
+  float i = floor(t);
+  float a = uScroll ? mod(uCursor - 1.0 - i + len, len) : i;
+  if (uHoriz) px.y = a + 0.5; else px.x = a + 0.5;
+  o = texture(uAccum, px / uSize);
+}`;
+
+const MAP_INDEX = { right: 0, left: 1, bottom: 2, top: 3, edges: 4, center: 5 };
+
+// Returns null if the browser has no WebGL 2. Throws if the shaders don't build.
+function createEngine(canvas) {
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
+  if (!gl) return null;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error('shader: ' + gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  function program(fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('program: ' + gl.getProgramInfoLog(p));
+    const u = {};
+    const count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < count; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+  function texParams(target, filter) {
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  const cap = program(CAPTURE_FS), warp = program(WARP_FS), scan = program(SCAN_FS);
+  // Each sampler has its own texture unit: 0 the camera frame, 1 the ring buffer, 2 the accumulation.
+  gl.useProgram(cap.p); gl.uniform1i(cap.u.uSrc, 0);
+  gl.useProgram(warp.p); gl.uniform1i(warp.u.uRing, 1);
+  gl.useProgram(scan.p); gl.uniform1i(scan.u.uAccum, 2);
+  gl.bindVertexArray(gl.createVertexArray());
+  const fbo = gl.createFramebuffer();
+  const src = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src); texParams(gl.TEXTURE_2D, gl.LINEAR);
+
+  let w = 0, h = 0, mode = '', n = 0, key = '';
+  let ring = null, accum = null, head = -1, filled = 0, cursor = 0;
+
+  function free() {
+    if (ring) gl.deleteTexture(ring);
+    if (accum) gl.deleteTexture(accum);
+    ring = accum = null; w = h = 0; key = '';
+  }
+  function clearAccum() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, accum, 0);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  function reset() {
+    head = -1; filled = 0; cursor = 0;
+    if (accum) clearAccum();
+  }
+
+  // cfg: { w, h, mode: 'scan' | 'warp', frames }. Reallocates only when something changed; returns true if it did.
+  function setup(cfg) {
+    const k = [cfg.w, cfg.h, cfg.mode, cfg.mode === 'warp' ? cfg.frames : 0].join();
+    if (k === key) return false;
+    free();
+    while (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()) { /* clear stale errors */ }
+    w = cfg.w; h = cfg.h; mode = cfg.mode; n = mode === 'warp' ? cfg.frames : 0;
+    canvas.width = w; canvas.height = h;
+    if (mode === 'warp') {
+      ring = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, ring); texParams(gl.TEXTURE_2D_ARRAY, gl.LINEAR);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w, h, n);
+    } else {
+      accum = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, accum); texParams(gl.TEXTURE_2D, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    }
+    const err = gl.getError();
+    if (err !== gl.NO_ERROR) {
+      free();
+      throw new Error(err === gl.OUT_OF_MEMORY
+        ? 'There isn’t enough graphics memory for this. Lower the detail, or how far back the time warp goes.'
+        : 'The graphics card refused this size (WebGL error ' + err + ').');
+    }
+    key = k;
+    reset();
+    return true;
+  }
+
+  function drawTriangle() { gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+  // Takes in one frame of `source` (a video, canvas or image). p comes from pushParams().
+  function push(source, p) {
+    if (!key) return;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.useProgram(cap.p);
+    gl.uniform2f(cap.u.uOutSize, w, h);
+    gl.uniform1i(cap.u.uMirror, p.mirror ? 1 : 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, w, h);
+    if (mode === 'warp') {
+      head = (head + 1) % n; filled = Math.min(filled + 1, n);
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, ring, 0, head);
+      gl.uniform1i(cap.u.uStrip, 0);
+      drawTriangle();
+    } else {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, accum, 0);
+      const horiz = p.slit === 'h', axis = horiz ? h : w, len = Math.min(p.speed, axis);
+      gl.uniform1i(cap.u.uStrip, 1);
+      gl.uniform1i(cap.u.uHoriz, horiz ? 1 : 0);
+      gl.uniform1i(cap.u.uFlip, p.flip ? 1 : 0);
+      gl.uniform1f(cap.u.uSlit, p.slitPos);
+      gl.uniform1f(cap.u.uStripLen, len);
+      gl.enable(gl.SCISSOR_TEST);
+      const strip = (at, size, origin) => {
+        if (horiz) gl.scissor(0, at, w, size); else gl.scissor(at, 0, size, h);
+        gl.uniform1f(cap.u.uStripStart, origin);
+        drawTriangle();
+      };
+      // A strip that runs past the end wraps around to the start.
+      strip(cursor, Math.min(len, axis - cursor), cursor);
+      if (cursor + len > axis) strip(0, cursor + len - axis, cursor - axis);
+      gl.disable(gl.SCISSOR_TEST);
+      cursor = (cursor + len) % axis;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // Draws the picture to the canvas. p comes from renderParams().
+  function render(p) {
+    if (!key) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    if (mode === 'warp') {
+      if (!filled) { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
+      gl.useProgram(warp.p);
+      gl.uniform2f(warp.u.uSize, w, h);
+      gl.uniform1f(warp.u.uHead, head);
+      gl.uniform1f(warp.u.uN, n);
+      gl.uniform1f(warp.u.uFilled, filled);
+      gl.uniform1f(warp.u.uBands, p.bands);
+      gl.uniform1i(warp.u.uMap, MAP_INDEX[p.map]);
+    } else {
+      gl.useProgram(scan.p);
+      gl.uniform2f(scan.u.uSize, w, h);
+      gl.uniform1i(scan.u.uHoriz, p.slit === 'h' ? 1 : 0);
+      gl.uniform1i(scan.u.uReverse, p.reverse ? 1 : 0);
+      gl.uniform1i(scan.u.uScroll, p.scroll ? 1 : 0);
+      gl.uniform1f(scan.u.uCursor, cursor);
+    }
+    drawTriangle();
+  }
+
+  // The picture's pixels, bottom row first (for the self-test). Call right after render().
+  function read() {
+    const out = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    return out;
+  }
+
+  return {
+    setup, reset, push, render, read,
+    get ready() { return !!key; },
+    get mode() { return mode; },
+    get size() { return [w, h]; },
+    get frames() { return n; },
+    get filled() { return filled; },
+  };
+}
+
+/* ===================== CAMERA ERRORS ===================== */
+// Turns a getUserMedia failure into words for a person. err.name is what browsers set on the DOMException.
+function cameraErrorMessage(err, where) {
+  where = where || {};
+  const name = err && err.name;
+  const other = ' You can still use a video file instead.';
+  if (name === 'Unsupported' || name === 'NotSupportedError') {
+    return where.secure === false
+      ? { title: 'The camera needs a secure page.', detail: 'Browsers only allow the camera on https pages, on localhost, and (in most browsers) in a file opened from disk. Open this page one of those ways.' + other }
+      : { title: 'This browser can’t use a camera here.', detail: 'It has no camera support, or it’s turned off for this page.' + other };
+  }
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return { title: 'Camera access was blocked.', detail: 'To allow it, open the browser’s settings for this page (often the icon next to the address) and allow the camera, then press Start camera again. On a phone, the browser itself may also need camera access in the system settings.' + other };
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+    return { title: 'No camera was found.', detail: 'Connect a camera and press Start camera again.' + other };
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return { title: 'The camera couldn’t start.', detail: 'Another app may be using it. Close that app, or try a different camera, and press Start camera again.' + other };
+  }
+  if (name === 'Ended') {
+    return { title: 'The camera stopped.', detail: 'It may have been unplugged, or taken by another app. Press Start camera to try again.' + other };
+  }
+  return { title: 'The camera couldn’t start.', detail: (err && err.message ? err.message + '. ' : '') + 'Press Start camera to try again.' + other };
+}
+
+// The first video type this browser can record, or '' to let it choose.
+function pickRecorderType(isSupported) {
+  const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  for (const t of types) { try { if (isSupported(t)) return t; } catch (e) { /* try the next */ } }
+  return '';
+}
+
+/* ===================== APP ===================== */
+const $ = (id) => document.getElementById(id);
+const canvas = $('out'), video = $('video'), form = $('settings');
+let settings = loadSettings();
+let engine = null;
+let source = null;            // 'camera' | 'file' | null
+let stream = null, fileUrl = null;
+let frozen = false, dirty = false, frameReady = false, lastPush = 0, nominalFps = 30;
+let failedKey = '';           // a setup that ran out of memory, so it isn't retried every frame
+let frameHandle = 0;
+const pushTimes = [];
+let recorder = null, recordStart = 0;
+
+function initEngine() {
+  try { engine = createEngine(canvas); } catch (e) { engine = null; console.warn(e); }
+  if (!engine) {
+    showStartError({ title: 'This browser can’t draw the picture.', detail: 'Slit-scan camera needs WebGL 2. Try a current version of Chrome, Edge, Firefox or Safari, and check that hardware acceleration is on.' });
+    $('start-camera').disabled = true;
+  }
+}
+
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault(); engine = null;
+  showBanner('The graphics card was reset. The picture will come back in a moment.');
+});
+canvas.addEventListener('webglcontextrestored', () => { initEngine(); hideBanner(); failedKey = ''; dirty = true; });
+
+function showBanner(text) { $('banner').textContent = text; $('banner').hidden = false; }
+function hideBanner() { $('banner').hidden = true; }
+function showStartError(m) {
+  $('start-error-title').textContent = m.title;
+  $('start-error-detail').textContent = ' ' + m.detail;
+  $('start-error').hidden = false;
+  $('start').hidden = false;
+}
+
+/* ---------- form <-> settings ---------- */
+function writeForm(s) {
+  for (const el of form.elements) {
+    if (!el.name || !(el.name in s)) continue;
+    const v = s[el.name];
+    if (el.type === 'radio') el.checked = el.value === (typeof v === 'boolean' ? (v ? '1' : '0') : String(v));
+    else if (el.type === 'checkbox') el.checked = !!v;
+    else el.value = String(v);
+  }
+}
+function readForm() {
+  const o = {};
+  for (const el of form.elements) {
+    if (!el.name || !(el.name in DEFAULTS)) continue;
+    const d = DEFAULTS[el.name];
+    if (el.type === 'radio') { if (el.checked) o[el.name] = typeof d === 'boolean' ? el.value === '1' : el.value; }
+    else if (el.type === 'checkbox') o[el.name] = el.checked;
+    else o[el.name] = typeof d === 'number' ? Number(el.value) : el.value;
+  }
+  return o;
+}
+
+function measuredFps() {
+  if (pushTimes.length < 5) return nominalFps;
+  const span = pushTimes[pushTimes.length - 1] - pushTimes[0];
+  return span > 0 ? (pushTimes.length - 1) * 1000 / span : nominalFps;
+}
+
+function processSize() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  return vw && vh ? fitSize(vw, vh, settings.res) : null;
+}
+
+function updateLabels() {
+  const s = settings, scan = s.mode === 'scan';
+  $('scan-opts').hidden = !scan;
+  $('warp-opts').hidden = scan;
+  $('mode-hint').textContent = scan
+    ? 'Lays a thin strip from each frame side by side, so the picture is time along one axis.'
+    : 'Shows each part of the picture from a different moment, from now to a few seconds ago.';
+  $('slitPos-out').value = Math.round(s.slitPos * 100) + '%';
+  $('speed-out').value = s.speed + ' px per frame';
+  $('dir-fwd').textContent = s.slit === 'v' ? 'Left to right' : 'Top to bottom';
+  $('dir-rev').textContent = s.slit === 'v' ? 'Right to left' : 'Bottom to top';
+  const size = processSize();
+  const limit = size ? maxFrames(size[0], size[1]) : RANGES.frames[1];
+  const frames = Math.min(s.frames, limit);
+  $('frames-out').value = (frames / measuredFps()).toFixed(1) + ' s (' + frames + ' frames)' + (frames < s.frames ? ', limited by detail' : '');
+  $('bands-out').value = s.bands < 2 ? 'Smooth' : String(s.bands);
+  const line = $('slit-line');
+  line.hidden = !scan || !source;
+  line.className = s.slit;
+  line.style.left = s.slit === 'v' ? s.slitPos * 100 + '%' : '';
+  line.style.top = s.slit === 'h' ? s.slitPos * 100 + '%' : '';
+  video.classList.toggle('mirror', s.mirror);
+  $('inset').classList.toggle('off', !s.inset || !source);
+}
+
+function updateStats() {
+  if (!source) { $('stats').textContent = 'Not started'; return; }
+  const parts = [];
+  if (engine && engine.ready) parts.push(engine.size.join('×'));
+  parts.push(Math.round(measuredFps()) + ' fps');
+  if (frozen) parts.push('frozen');
+  $('stats').textContent = parts.join(' · ');
+}
+
+form.addEventListener('input', () => {
+  const prev = settings;
+  settings = sanitize(Object.assign({}, settings, readForm()));
+  // The scan's cursor runs along one axis, so the picture so far means nothing on the other.
+  if (prev.slit !== settings.slit && engine) engine.reset();
+  saveSettings(settings);
+  updateLabels();
+  dirty = true;
+});
+form.addEventListener('submit', (e) => e.preventDefault());
+
+/* ---------- sources ---------- */
+function setSourceUi(on) {
+  $('start').hidden = on;
+  for (const id of ['freeze', 'clear', 'save', 'record', 'change-source']) $(id).disabled = !on;
+  if (!on) setFrozen(false);
+  updateLabels(); updateStats();
+}
+
+function stopSource() {
+  stopRecording();
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  stream = null;
+  if (fileUrl) URL.revokeObjectURL(fileUrl);
+  fileUrl = null;
+  video.pause();
+  video.srcObject = null;
+  video.removeAttribute('src');
+  video.load();
+  source = null;
+  pushTimes.length = 0;
+  setSourceUi(false);
+}
+
+function watchFrames() {
+  if (!video.requestVideoFrameCallback) return;
+  if (frameHandle) video.cancelVideoFrameCallback(frameHandle);
+  const onFrame = () => { frameReady = true; frameHandle = video.requestVideoFrameCallback(onFrame); };
+  frameHandle = video.requestVideoFrameCallback(onFrame);
+}
+
+let starting = false;
+async function startCamera(deviceId) {
+  if (starting || !engine) return;
+  $('start-error').hidden = true;
+  const md = navigator.mediaDevices;
+  if (!md || !md.getUserMedia) { showStartError(cameraErrorMessage({ name: 'Unsupported' }, { secure: window.isSecureContext })); return; }
+  starting = true;
+  $('start-camera').disabled = true;
+  const want = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  if (deviceId) want.deviceId = deviceId; else want.facingMode = 'user';
+  let s;
+  try {
+    try { s = await md.getUserMedia({ video: want, audio: false }); }
+    catch (e) { if (e && e.name === 'OverconstrainedError') s = await md.getUserMedia({ video: true, audio: false }); else throw e; }
+  } catch (e) {
+    starting = false; $('start-camera').disabled = false;
+    const m = cameraErrorMessage(e);
+    // Switching cameras failed: keep the one that's running, and say why.
+    if (source) { showBanner(m.title); setTimeout(hideBanner, 5000); listCameras(settings.camera); } else showStartError(m);
+    return;
+  }
+  starting = false; $('start-camera').disabled = false;
+  stopSource();
+  stream = s; source = 'camera';
+  const track = s.getVideoTracks()[0];
+  const ts = (track && track.getSettings) ? track.getSettings() : {};
+  nominalFps = ts.frameRate || 30;
+  settings.mirror = ts.facingMode !== 'environment';
+  settings.camera = ts.deviceId || '';
+  writeForm(settings); saveSettings(settings);
+  if (track) track.addEventListener('ended', () => { if (stream === s) { stopSource(); showStartError(cameraErrorMessage({ name: 'Ended' })); } });
+  video.srcObject = s;
+  watchFrames();
+  video.play().catch(() => { /* autoplay of a muted inline video is allowed; 'playing' starts frames anyway */ });
+  if (engine) engine.reset();
+  setSourceUi(true);
+  try { localStorage.setItem('slit-scan.autostart', '1'); } catch (e) { /* fine */ }
+  listCameras(settings.camera);
+}
+
+async function listCameras(current) {
+  let cams = [];
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch (e) { /* leave it hidden */ }
+  const sel = $('camera');
+  sel.textContent = '';
+  cams.forEach((d, i) => {
+    const o = document.createElement('option');
+    o.value = d.deviceId; o.textContent = d.label || 'Camera ' + (i + 1);
+    o.selected = d.deviceId === current;
+    sel.appendChild(o);
+  });
+  $('camera-field').hidden = cams.length < 2;
+}
+$('camera').addEventListener('change', (e) => startCamera(e.target.value));
+
+$('file').addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f || !engine) return;
+  stopSource();
+  $('start-error').hidden = true;
+  fileUrl = URL.createObjectURL(f);
+  video.loop = true;
+  video.src = fileUrl;
+  source = 'file';
+  nominalFps = 30;
+  settings.mirror = false; writeForm(settings);
+  watchFrames();
+  video.play().catch(() => { /* an error event says why */ });
+  engine.reset();
+  setSourceUi(true);
+});
+video.addEventListener('error', () => {
+  if (source !== 'file') return;
+  stopSource();
+  showStartError({ title: 'This video can’t be played.', detail: 'The browser doesn’t support its format. MP4 (H.264) plays in every browser.' });
+});
+video.addEventListener('playing', watchFrames);
+video.addEventListener('resize', () => { updateLabels(); dirty = true; });
+
+$('start-camera').addEventListener('click', () => startCamera(settings.camera));
+$('change-source').addEventListener('click', () => { stopSource(); $('start-error').hidden = true; });
+
+/* ---------- freeze, clear, save, record ---------- */
+function setFrozen(on) {
+  frozen = on;
+  $('freeze').setAttribute('aria-pressed', String(on));
+  $('freeze').textContent = on ? 'Resume' : 'Freeze';
+  if (source === 'file') { if (on) video.pause(); else video.play().catch(() => {}); }
+  dirty = true;
+  updateStats();
+}
+$('freeze').addEventListener('click', () => setFrozen(!frozen));
+$('clear').addEventListener('click', () => { if (engine) engine.reset(); dirty = true; });
+
+function stamp(ext) {
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  return 'slit-scan-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.' + ext;
+}
+function download(blob, name) {
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+$('save').addEventListener('click', () => {
+  if (!engine || !engine.ready) return;
+  // The canvas keeps its pixels only until the next paint, so draw and copy in the same task.
+  engine.render(renderParams(settings));
+  canvas.toBlob((b) => { if (b) download(b, stamp('png')); }, 'image/png');
+});
+
+const recordType = (typeof canvas.captureStream === 'function' && typeof window.MediaRecorder === 'function')
+  ? pickRecorderType((t) => MediaRecorder.isTypeSupported(t)) : null;
+$('record').hidden = recordType === null;
+function stopRecording() { if (recorder && recorder.state !== 'inactive') recorder.stop(); }
+$('record').addEventListener('click', () => {
+  if (recorder) { stopRecording(); return; }
+  let r;
+  const chunks = [];
+  try { r = new MediaRecorder(canvas.captureStream(), recordType ? { mimeType: recordType } : undefined); }
+  catch (e) { showBanner('Recording couldn’t start: ' + e.message); setTimeout(hideBanner, 4000); return; }
+  r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  r.onstop = () => {
+    recorder = null;
+    $('record').classList.remove('recording'); $('record').textContent = 'Record';
+    const type = r.mimeType || recordType || 'video/webm';
+    if (chunks.length) download(new Blob(chunks, { type }), stamp(/mp4/.test(type) ? 'mp4' : 'webm'));
+  };
+  recorder = r; recordStart = performance.now();
+  r.start(1000);
+  $('record').classList.add('recording');
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== ' ' || e.repeat || !source || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('input, select, textarea, button, a, label')) return;
+  e.preventDefault();
+  setFrozen(!frozen);
+});
+
+/* ---------- the frame loop ---------- */
+let lastStats = 0;
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (recorder) {
+    const sec = Math.floor((now - recordStart) / 1000);
+    $('record').textContent = 'Stop ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+  if (!engine || !source) return;
+  // Without requestVideoFrameCallback, take frames at the camera's own rate rather than every display refresh.
+  if (!video.requestVideoFrameCallback && now - lastPush >= 1000 / nominalFps - 4) frameReady = true;
+  if (frameReady && !frozen && video.readyState >= 2) {
+    frameReady = false;
+    lastPush = now;
+    const size = processSize();
+    if (size) {
+      const cfg = { w: size[0], h: size[1], mode: settings.mode, frames: Math.min(settings.frames, maxFrames(size[0], size[1])) };
+      const key = JSON.stringify(cfg);
+      if (key !== failedKey) {
+        try {
+          if (engine.setup(cfg)) updateLabels();
+          failedKey = ''; hideBanner();
+          engine.push(video, pushParams(settings));
+          pushTimes.push(now); if (pushTimes.length > 30) pushTimes.shift();
+          dirty = true;
+        } catch (e) { failedKey = key; showBanner(e.message); }
+      }
+    }
+  }
+  if (dirty && engine.ready) { engine.render(renderParams(settings)); dirty = false; }
+  if (now - lastStats > 1000) { lastStats = now; updateStats(); if (settings.mode === 'warp') updateLabels(); }
+}
+
+/* ===================== SELF TEST (runs only with #test) ===================== */
+function selfTest() {
+  const fails = [], notes = [];
+  let n = 0;
+  function ok(cond, name, detail) { n++; if (!cond) fails.push(name + (detail !== undefined ? ' — got ' + detail : '')); }
+  function near(a, b, tol) { return Math.abs(a - b) <= (tol === undefined ? 3 : tol); }
+  const J = JSON.stringify;
+  try {
+    // settings
+    ok(J(sanitize(null)) === J(sanitize({})), 'sanitize(null) gives the defaults');
+    const bad = sanitize({ mode: 'x', slit: 3, slitPos: 'nope', speed: 99, frames: -5, bands: 7.6, res: '640', reverse: 'yes', camera: 5 });
+    ok(bad.mode === 'scan' && bad.slit === 'v', 'sanitize: unknown choices fall back', J(bad));
+    ok(bad.slitPos === 0.5, 'sanitize: non-numbers fall back', bad.slitPos);
+    ok(bad.speed === 16 && bad.frames === 10, 'sanitize: numbers are clamped', bad.speed + ',' + bad.frames);
+    ok(bad.bands === 8, 'sanitize: whole-number settings are rounded', bad.bands);
+    ok(bad.res === 640, 'sanitize: detail from a string', bad.res);
+    ok(bad.reverse === false && bad.camera === '', 'sanitize: wrong types fall back', bad.reverse + ',' + J(bad.camera));
+    ok(Object.keys(bad).length === Object.keys(DEFAULTS).length, 'sanitize: no extra keys');
+
+    // sizes and memory
+    ok(J(fitSize(1280, 720, 480)) === '[480,270]', 'fitSize: landscape', J(fitSize(1280, 720, 480)));
+    ok(J(fitSize(720, 1280, 480)) === '[270,480]', 'fitSize: portrait', J(fitSize(720, 1280, 480)));
+    ok(J(fitSize(320, 240, 960)) === '[320,240]', 'fitSize: never upscales', J(fitSize(320, 240, 960)));
+    ok(J(fitSize(1000, 333, 480)) === '[480,160]', 'fitSize: rounds to even', J(fitSize(1000, 333, 480)));
+    ok(maxFrames(480, 270) === 240, 'maxFrames: medium detail keeps every frame', maxFrames(480, 270));
+    ok(maxFrames(960, 540) === 97, 'maxFrames: very high detail is limited', maxFrames(960, 540));
+    ok(maxFrames(4000, 4000) === 10, 'maxFrames: never below the minimum', maxFrames(4000, 4000));
+
+    // parameters
+    const pp = (display, reverse) => pushParams(sanitize({ display, reverse })).flip;
+    ok(pp('sweep', false) === false && pp('sweep', true) === true && pp('scroll', false) === true && pp('scroll', true) === false,
+      'pushParams: strips are flipped when exactly one of scroll and reverse applies');
+    ok(renderParams(sanitize({ display: 'sweep' })).scroll === false, 'renderParams: sweep is not scroll');
+
+    // camera errors
+    const msg = (name, w) => cameraErrorMessage({ name }, w).title;
+    ok(/blocked/.test(msg('NotAllowedError')), 'error: permission denied', msg('NotAllowedError'));
+    ok(/blocked/.test(msg('SecurityError')), 'error: security error reads as blocked');
+    ok(/No camera/.test(msg('NotFoundError')), 'error: no camera', msg('NotFoundError'));
+    ok(/couldn.t start/.test(msg('NotReadableError')), 'error: camera busy', msg('NotReadableError'));
+    ok(/secure/.test(msg('Unsupported', { secure: false })), 'error: insecure page', msg('Unsupported', { secure: false }));
+    ok(/can.t use a camera/.test(msg('Unsupported', { secure: true })), 'error: no camera support');
+    ok(/can.t use a camera/.test(msg('NotSupportedError')), 'error: NotSupportedError reads as no camera support');
+    ok(/stopped/.test(msg('Ended')), 'error: camera ended');
+    ok(/video file/.test(cameraErrorMessage({ name: 'Whatever', message: 'boom' }).detail), 'error: unknown errors offer a video file');
+
+    // recorder
+    ok(pickRecorderType((t) => t === 'video/webm') === 'video/webm', 'pickRecorderType: falls through to what is supported');
+    ok(pickRecorderType((t) => /mp4/.test(t)) === 'video/mp4;codecs=avc1', 'pickRecorderType: prefers MP4');
+    ok(pickRecorderType(() => false) === '', 'pickRecorderType: none supported');
+
+    // the form covers every setting except the camera, and round-trips
+    const names = new Set(Array.from(form.elements).map((el) => el.name).filter(Boolean));
+    const missing = Object.keys(DEFAULTS).filter((k) => k !== 'camera' && !names.has(k));
+    ok(missing.length === 0, 'the form has a control for every setting', missing.join());
+    const saved = settings;
+    const sample = sanitize({ mode: 'warp', slit: 'h', slitPos: 0.25, speed: 5, display: 'sweep', reverse: true, map: 'edges', frames: 120, bands: 6, res: 320, mirror: false, inset: false });
+    writeForm(sample);
+    const back = sanitize(Object.assign({ camera: sample.camera }, readForm()));
+    ok(J(back) === J(sample), 'the form round-trips the settings', J(back));
+    writeForm(saved);
+
+    if (!glTests(ok, near)) notes.push('GPU checks skipped: this browser has no WebGL 2 here.');
+  } catch (e) { fails.push('exception during self-test: ' + (e && e.message)); }
+  if (fails.length) { console.error('[slit-scan] self-test: ' + fails.length + ' of ' + n + ' checks FAILED'); fails.forEach((f) => console.error('  ✗ ' + f)); }
+  else console.info('[slit-scan] self-test: all ' + n + ' checks passed');
+  notes.forEach((t) => console.info('[slit-scan] ' + t));
+  return { total: n, failures: fails, notes };
+}
+
+// Feeds synthetic 8x4 frames through the real shaders and reads the picture back. Returns false if there's no WebGL 2.
+function glTests(ok, near) {
+  const J = JSON.stringify;
+  const W = 8, H = 4;
+  const e = createEngine(document.createElement('canvas'));
+  if (!e) return false;
+  const src = document.createElement('canvas');
+  src.width = W; src.height = H;
+  const x = src.getContext('2d');
+  const paint = (fn) => { x.clearRect(0, 0, W, H); fn(x); return src; };
+  const rect = (c, r, g, b, x0, y0, w, h) => { c.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')'; c.fillRect(x0, y0, w, h); };
+  const solid = (r) => paint((c) => rect(c, r, 0, 0, 0, 0, W, H));
+  // Red on the left half, blue on the right; green marks the frame.
+  const halvesV = (g) => paint((c) => { rect(c, 255, g, 0, 0, 0, W / 2, H); rect(c, 0, g, 255, W / 2, 0, W / 2, H); });
+  // Red on the top half, blue on the bottom.
+  const halvesH = (g) => paint((c) => { rect(c, 255, g, 0, 0, 0, W, H / 2); rect(c, 0, g, 255, 0, H / 2, W, H / 2); });
+  // Red rises 30 per column, so the order of columns shows.
+  const ramp = () => paint((c) => { for (let i = 0; i < W; i++) rect(c, i * 30, 0, 0, i, 0, 1, H); });
+
+  let pixels = null;
+  const draw = (p) => { e.render(p); pixels = e.read(); };
+  // col from the left, row from the top
+  const at = (col, row) => { const i = ((H - 1 - row) * W + col) * 4; return [pixels[i], pixels[i + 1], pixels[i + 2]]; };
+  const S = (o) => sanitize(o);
+  const push = (frame, o) => e.push(frame, pushParams(S(Object.assign({ mirror: false }, o))));
+
+  // --- time warp ---
+  e.setup({ w: W, h: H, mode: 'warp', frames: 4 });
+  ok(e.ready && e.frames === 4, 'gpu: the time warp allocates its frames');
+  for (const r of [40, 80, 120, 160]) push(solid(r), {});
+  draw(renderParams(S({ map: 'right', bands: 2 })));
+  ok(near(at(0, 0)[0], 160) && near(at(3, 2)[0], 160), 'gpu warp: with two bands, the left half is now', at(0, 0));
+  ok(near(at(4, 1)[0], 40) && near(at(7, 3)[0], 40), 'gpu warp: and the right half is the oldest frame', at(7, 3));
+  draw(renderParams(S({ map: 'bottom', bands: 2 })));
+  ok(near(at(5, 0)[0], 160) && near(at(5, 3)[0], 40), 'gpu warp: past at the bottom', at(5, 0)[0] + ',' + at(5, 3)[0]);
+  draw(renderParams(S({ map: 'right', bands: 1 })));
+  const row = Array.from({ length: W }, (_, i) => at(i, 1)[0]);
+  ok(near(row[0], 152.5) && near(row[W - 1], 47.5), 'gpu warp: smooth delay blends between frames', J(row));
+  ok(row.every((v, i) => i === 0 || v < row[i - 1]), 'gpu warp: smooth delay falls steadily', J(row));
+  draw(renderParams(S({ map: 'edges', bands: 1 })));
+  ok(at(3, 1)[0] > at(0, 0)[0] + 40, 'gpu warp: past at the edges, so the centre is newer', at(3, 1)[0] + ',' + at(0, 0)[0]);
+  e.reset();
+  for (const r of [40, 80]) push(solid(r), {});
+  draw(renderParams(S({ map: 'right', bands: 2 })));
+  ok(near(at(0, 0)[0], 80) && near(at(7, 0)[0], 40), 'gpu warp: before the buffer fills, the past is the oldest frame so far', at(0, 0)[0] + ',' + at(7, 0)[0]);
+  e.reset();
+  for (const r of [20, 40, 60, 80, 100, 120]) push(solid(r), {});
+  draw(renderParams(S({ map: 'right', bands: 2 })));
+  ok(near(at(0, 0)[0], 120) && near(at(7, 0)[0], 60), 'gpu warp: the ring buffer wraps around', at(0, 0)[0] + ',' + at(7, 0)[0]);
+
+  // --- slit scan ---
+  e.setup({ w: W, h: H, mode: 'scan', frames: 0 });
+  ok(e.ready && e.mode === 'scan', 'gpu: the slit scan allocates');
+  const scan = { slit: 'v', slitPos: 0.25, speed: 2 };
+  const greens = () => Array.from({ length: W }, (_, i) => at(i, 2)[1]);
+  const fill = (o) => { e.reset(); for (const g of [40, 80, 120]) push(halvesV(g), Object.assign({}, scan, o)); };
+  const expectCols = (got, want, name) => ok(got.every((v, i) => near(v, want[i])), name, J(got));
+
+  fill({ display: 'sweep' });
+  draw(renderParams(S(Object.assign({}, scan, { display: 'sweep' }))));
+  expectCols(greens(), [40, 40, 80, 80, 120, 120, 0, 0], 'gpu scan: sweep writes left to right');
+  ok(near(at(0, 0)[0], 255) && near(at(0, 0)[2], 0), 'gpu scan: the slit at 25% samples the red half', at(0, 0));
+  ok(J(at(7, 0)) === '[0,0,0]', 'gpu scan: unwritten columns are black', at(7, 0));
+
+  fill({ display: 'scroll' });
+  draw(renderParams(S(Object.assign({}, scan, { display: 'scroll' }))));
+  expectCols(greens(), [120, 120, 80, 80, 40, 40, 0, 0], 'gpu scan: scroll puts the newest at the left');
+
+  fill({ display: 'sweep', reverse: true });
+  draw(renderParams(S(Object.assign({}, scan, { display: 'sweep', reverse: true }))));
+  expectCols(greens(), [0, 0, 120, 120, 80, 80, 40, 40], 'gpu scan: reversed sweep writes right to left');
+
+  fill({ display: 'scroll', reverse: true });
+  draw(renderParams(S(Object.assign({}, scan, { display: 'scroll', reverse: true }))));
+  expectCols(greens(), [0, 0, 40, 40, 80, 80, 120, 120], 'gpu scan: reversed scroll puts the newest at the right');
+
+  e.reset();
+  push(halvesV(40), Object.assign({}, scan, { mirror: true }));
+  draw(renderParams(S(scan)));
+  ok(near(at(1, 0)[2], 255) && near(at(1, 0)[0], 0), 'gpu scan: mirroring moves the slit to the other half', at(1, 0));
+
+  e.reset();
+  push(halvesV(40), Object.assign({}, scan, { slitPos: 0.75 }));
+  draw(renderParams(S(scan)));
+  ok(near(at(1, 0)[2], 255), 'gpu scan: the slit at 75% samples the blue half', at(1, 0));
+
+  // A 3-pixel strip in 8 columns wraps on the third frame.
+  e.reset();
+  for (const g of [40, 80, 120]) push(halvesV(g), Object.assign({}, scan, { speed: 3, display: 'sweep' }));
+  draw(renderParams(S({ slit: 'v', display: 'sweep' })));
+  expectCols(greens(), [120, 40, 40, 80, 80, 80, 120, 120], 'gpu scan: a strip past the end wraps to the start');
+
+  // The pixels inside a strip keep the camera's left-to-right order in both display modes.
+  for (const display of ['sweep', 'scroll']) {
+    e.reset();
+    push(ramp(), { slit: 'v', slitPos: 0.5, speed: 4, display });
+    draw(renderParams(S({ slit: 'v', display })));
+    const reds = [0, 1, 2, 3].map((i) => at(i, 0)[0]);
+    ok(reds.every((v, i) => near(v, [60, 90, 120, 150][i])), 'gpu scan: ' + display + ' keeps the strip the right way round', J(reds));
+  }
+
+  e.reset();
+  for (const g of [40, 80]) push(halvesH(g), { slit: 'h', slitPos: 0.25, speed: 1, display: 'scroll' });
+  draw(renderParams(S({ slit: 'h', display: 'scroll' })));
+  const rows = [0, 1, 2, 3].map((r) => at(4, r)[1]);
+  ok(rows.every((v, i) => near(v, [80, 40, 0, 0][i])), 'gpu scan: a horizontal slit stacks rows from the top', J(rows));
+  ok(near(at(4, 0)[0], 255), 'gpu scan: the horizontal slit at 25% samples the top half', at(4, 0));
+  return true;
+}
+
+// Test contract shared with tools/: set window.portaTestResult before load, then show the result on the page.
+function runTestsIfRequested() {
+  if (location.hash !== '#test') return;
+  const r = window.portaTestResult = selfTest();
+  let el = $('test-report');
+  if (!el) { el = document.createElement('div'); el.id = 'test-report'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.className = r.failures.length ? 'fail' : 'pass';
+  el.textContent = (r.failures.length
+    ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map((f) => '✗ ' + f).join('\n')
+    : 'Self-test: all ' + r.total + ' checks passed') + r.notes.map((t) => '\n' + t).join('');
+}
+
+/* ===================== START ===================== */
+writeForm(settings);
+updateLabels();
+initEngine();
+requestAnimationFrame(tick);
+runTestsIfRequested();
+window.addEventListener('hashchange', runTestsIfRequested);
+
+// If the camera was allowed before and still is, start it without another click. Firefox has no 'camera'
+// permission to query, so it waits for the button.
+if (location.hash !== '#test' && engine && navigator.permissions && navigator.mediaDevices) {
+  let again = false;
+  try { again = localStorage.getItem('slit-scan.autostart') === '1'; } catch (e) { /* no storage */ }
+  if (again) {
+    navigator.permissions.query({ name: 'camera' })
+      .then((st) => { if (st.state === 'granted' && !source) startCamera(settings.camera); })
+      .catch(() => { /* not supported here */ });
+  }
+}
+</script>
+</body>
+</html>
