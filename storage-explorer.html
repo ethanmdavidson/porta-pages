@@ -1,0 +1,1472 @@
+<!DOCTYPE html>
+<!--
+  Storage explorer
+
+  Try every way a web page can keep data in your browser, side by side:
+  localStorage, sessionStorage, cookies, the Cookie Store API, IndexedDB,
+  the Cache API, the origin private file system (OPFS), real files on
+  disk, the URL itself, window.name and history.state, and data stored
+  inside a passkey.
+
+  Each card lets you write, read, delete and list entries, shows the
+  facts that matter (sync or async, what it can hold, how much, how long
+  it lasts, who can see it, whether other tabs hear about changes), and
+  has two experiments: "Fill until full" finds the real limit in this
+  browser, and "Time 500 writes" shows how fast it is. Fill data is
+  removed as soon as the limit is found.
+
+  The survival test answers "what survives what". Press Stamp everything
+  to write the same random stamp into every mechanism, then reload, close
+  and reopen the tab, open a second tab, or open the page in a private
+  window. The table shows which mechanisms still hold the stamp, and
+  which are empty.
+
+  "Open another tab" opens this page again. The cross-tab log shows which
+  changes other tabs hear about by themselves (the storage event, Cookie
+  Store change events) and which they only hear about because this page
+  also announces each write on a BroadcastChannel.
+
+  What works depends on where you open the page. Over https everything
+  that this browser supports is on. From a file on disk (file://) some
+  mechanisms are off, and the card says why: that is part of what there
+  is to learn.
+
+  Nothing leaves your browser. Everything the page stores is under
+  names that start with "storage-explorer", and "Clear all" on each card
+  clears only what this page can see in that mechanism.
+
+  Open this file with #test at the end of the URL to run the built-in
+  self-test and show the results on the page. It writes and removes its
+  own entries, which start with "porta-selftest-".
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Storage explorer</title>
+<meta name="description" content="Write, read, fill and time every kind of browser storage, and see what survives a reload, a closed tab or a private window.">
+<style>
+  :root {
+    --paper: #f5f6f4; --panel: #ffffff; --ink: #1c2733; --ink-2: #4a5561; --rule: #d5dad6;
+    --link: #2b5c8a; --accent-bg: #e6eef6; --pass-bg: #e3f2e9; --pass: #1f6b43; --fail-bg: #f8e3e3; --fail: #9b2c2c;
+    --warn-bg: #f7efd9; --warn: #7a5a12;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --paper: #151a20; --panel: #1d242c; --ink: #e6eaee; --ink-2: #b8c0c8; --rule: #2e363f;
+    --link: #7fb0dc; --accent-bg: #22303d; --pass-bg: #1e3a2d; --pass: #6cc49a; --fail-bg: #44262b; --fail: #e08a96;
+    --warn-bg: #3d3420; --warn: #e2c27a;
+  } }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    max-width: 62rem; margin: 0 auto;
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
+  }
+  h1 { margin: 0 0 0.25rem; font-size: 1.75rem; }
+  h2 { margin: 0; font-size: 1.2rem; }
+  h3 { margin: 1rem 0 0.25rem; font-size: 1rem; }
+  a { color: var(--link); }
+  .lede { margin: 0 0 1rem; color: var(--ink-2); }
+  .muted { color: var(--ink-2); }
+  .small { font-size: 0.875rem; }
+  code, .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.875em; }
+  nav.toc { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; margin: 0 0 1.25rem; font-size: 0.9375rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
+    padding: 1rem; margin: 0 0 1rem; min-width: 0;
+  }
+  .card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; }
+  .summary { margin: 0.25rem 0 0.75rem; color: var(--ink-2); }
+  .badge { display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.8125rem; background: var(--accent-bg); }
+  .badge.ok { background: var(--pass-bg); color: var(--pass); }
+  .badge.off { background: var(--fail-bg); color: var(--fail); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.125rem 0.75rem; margin: 0 0 0.75rem; font-size: 0.9375rem; }
+  dl.facts dt { color: var(--ink-2); }
+  dl.facts dd { margin: 0; }
+  @media (max-width: 32rem) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom: 0.375rem; } }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+  .row > label { display: flex; flex-direction: column; gap: 0.125rem; font-size: 0.875rem; color: var(--ink-2); }
+  .grow { flex: 1 1 14rem; min-width: 0; }
+  input[type=text], input[type=number], textarea, select {
+    font: inherit; font-size: 0.9375rem; color: inherit; background: var(--paper);
+    border: 1px solid var(--rule); border-radius: 6px; padding: 0.375rem 0.5rem; width: 100%;
+  }
+  textarea { min-height: 2.5rem; resize: vertical; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  button {
+    font: inherit; font-size: 0.9375rem; color: inherit; background: var(--accent-bg);
+    border: 1px solid var(--rule); border-radius: 6px; padding: 0.375rem 0.75rem; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--link); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.danger { color: var(--fail); }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
+  th, td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--ink-2); font-weight: 600; }
+  td.val { max-width: 22rem; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  td.num { text-align: right; white-space: nowrap; }
+  details > summary { cursor: pointer; color: var(--ink-2); font-size: 0.9375rem; }
+  .log {
+    display: block; margin-top: 0.5rem; padding: 0.375rem 0.5rem; min-height: 1.75rem; max-height: 9rem; overflow: auto;
+    background: var(--paper); border-radius: 6px; font: 0.8125rem/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .log .err { color: var(--fail); }
+  .log .ok { color: var(--pass); }
+  .callout { padding: 0.5rem 0.75rem; border-radius: 6px; background: var(--warn-bg); color: var(--warn); font-size: 0.9375rem; margin: 0.5rem 0; }
+  .hidden { display: none !important; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 1rem; }
+  ul.tight { margin: 0.25rem 0; padding-left: 1.25rem; }
+  ul.tight li { margin: 0.125rem 0; }
+  footer { margin-top: 2rem; font-size: 0.875rem; color: var(--ink-2); }
+  #test-report { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-height: 40vh; overflow: auto; padding: 10px 14px; border: 1px solid; border-radius: 8px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #test-report.pass { background: var(--pass-bg); color: var(--pass); }
+  #test-report.fail { background: var(--fail-bg); color: var(--fail); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Storage explorer</h1>
+  <p class="lede">Every way a web page can keep data in your browser, side by side. Write, read and list entries, push each one until it's full, and see what survives a reload, a closed tab or a private window. Nothing leaves your browser.</p>
+
+  <nav class="toc" aria-label="Sections">
+    <a href="#here">This page's origin</a>
+    <a href="#survival">Survival test</a>
+    <a href="#tabs">Cross-tab log</a>
+    <a href="#stores">Key/value stores</a>
+    <a href="#files">Real files</a>
+    <a href="#url">The URL</a>
+    <a href="#tab-scoped">Tab-scoped</a>
+    <a href="#passkey">Passkey</a>
+    <a href="#gone">Gone or not portable</a>
+  </nav>
+
+  <section class="card" id="here">
+    <header><h2>This page's origin</h2></header>
+    <p class="summary">Browsers keep storage per origin (scheme, host and port), and the quota, eviction rules and even which mechanisms work depend on it.</p>
+    <dl class="facts" id="origin-facts"></dl>
+    <div class="row">
+      <button type="button" id="estimate-btn">Refresh usage</button>
+      <button type="button" id="persist-btn">Ask to persist</button>
+    </div>
+    <p class="small muted">By default storage is "best effort": the browser may delete it when the disk runs low, least recently used origins first, and Safari also deletes it for sites you haven't visited in 7 days of use (not for sites added to the home screen). "Ask to persist" calls <code>navigator.storage.persist()</code>. Firefox asks you. Chrome and Safari decide by themselves, mostly from how much you use the site, so a "no" here is normal on a first visit.</p>
+    <output class="log" id="origin-log"></output>
+  </section>
+
+  <section class="card" id="survival">
+    <header><h2>Survival test</h2></header>
+    <p class="summary">Write one stamp into every mechanism, then reload, close and reopen the tab, open a second tab, or try a private window, and come back to this table.</p>
+    <div class="row">
+      <button type="button" id="stamp-btn">Stamp everything</button>
+      <button type="button" id="unstamp-btn">Remove stamps</button>
+      <span class="small muted" id="stamp-note"></span>
+    </div>
+    <div class="table-wrap"><table id="survival-table">
+      <thead><tr><th>Mechanism</th><th>Stamp found</th><th>Written</th><th>Usually survives</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <section class="card" id="tabs">
+    <header><h2>Cross-tab log</h2></header>
+    <p class="summary">Open this page in another tab and change something there. Only some mechanisms tell other tabs by themselves. This page also announces every write on a <code>BroadcastChannel</code>, which is how an app keeps tabs in step for the rest.</p>
+    <div class="row">
+      <button type="button" id="open-tab-btn">Open another tab</button>
+      <button type="button" id="clear-tab-log">Clear log</button>
+    </div>
+    <output class="log" id="tab-log" style="max-height: 12rem"></output>
+  </section>
+
+  <h2 id="stores" style="margin: 1.5rem 0 0.5rem">Key/value stores</h2>
+  <div id="store-cards"></div>
+
+  <section class="card" id="files">
+    <header><h2>Real files</h2> <span class="badge" id="fsa-badge"></span></header>
+    <p class="summary">Files the user can see, move, back up and email, outside the browser's storage. Nothing here expires, but the user has to pick the file.</p>
+    <dl class="facts">
+      <dt>API</dt><dd>Download link and <code>&lt;input type="file"&gt;</code> everywhere. <code>showOpenFilePicker()</code> and <code>showSaveFilePicker()</code> in Chrome and Edge on desktop.</dd>
+      <dt>Holds</dt><dd>Any bytes</dd>
+      <dt>Capacity</dt><dd>The disk</dd>
+      <dt>Lifetime</dt><dd>Until the user deletes the file</dd>
+      <dt>Saving again</dt><dd>With the pickers, the page keeps a file handle (in IndexedDB, so it survives a reload) and can write the same file again after asking permission. Without them, each save is a new download.</dd>
+    </dl>
+    <label class="row"><span class="small muted">Contents</span></label>
+    <textarea id="file-text" rows="3">Hello from the storage explorer.</textarea>
+    <div class="row">
+      <button type="button" id="file-download">Download as file</button>
+      <button type="button" id="file-upload">Open a file…</button>
+      <input type="file" id="file-input" class="hidden">
+      <button type="button" id="fsa-save" class="fsa">Save as… (picker)</button>
+      <button type="button" id="fsa-resave" class="fsa" disabled>Save again to the same file</button>
+    </div>
+    <output class="log" id="file-log"></output>
+  </section>
+
+  <section class="card" id="url">
+    <header><h2>The URL</h2></header>
+    <p class="summary">Not storage at all: the data lives in the link. Bookmark it, or send it to someone, and the page rebuilds the state from it. The fragment (after <code>#</code>) never reaches the server.</p>
+    <dl class="facts">
+      <dt>API</dt><dd><code>location.hash</code>, <code>history.replaceState()</code>, <code>CompressionStream</code></dd>
+      <dt>Capacity</dt><dd>Browsers take URLs of a megabyte or more, but chat apps, QR codes and some servers cut them off much sooner. Keep shared links to a few KB.</dd>
+      <dt>Lifetime</dt><dd>As long as the link exists</dd>
+      <dt>Privacy</dt><dd>Anyone with the link can read it, and it ends up in browser history.</dd>
+    </dl>
+    <textarea id="url-text" rows="3">This text travels in the link.</textarea>
+    <div class="row">
+      <button type="button" id="url-put">Put it in the URL</button>
+      <button type="button" id="url-copy">Copy link</button>
+      <button type="button" id="url-clear">Remove from URL</button>
+    </div>
+    <output class="log" id="url-log"></output>
+  </section>
+
+  <section class="card" id="tab-scoped">
+    <header><h2>Tab-scoped: <code>window.name</code> and <code>history.state</code></h2></header>
+    <p class="summary">Two old curiosities that survive a reload in the same tab and nothing else. Neither is a good place for data, but they show how scope works.</p>
+    <dl class="facts">
+      <dt><code>window.name</code></dt><dd>A string on the tab, kept across reloads and same-site navigation. Browsers now clear it when the tab goes to another site, because it used to leak data between sites.</dd>
+      <dt><code>history.state</code></dt><dd>A structured-clone value attached to the current history entry. Kept across reload and Back/Forward, gone in a new tab. Firefox limits it to 16 MiB.</dd>
+    </dl>
+    <div class="row">
+      <label class="grow">Value<input type="text" id="tab-value" value="hello"></label>
+    </div>
+    <div class="row">
+      <button type="button" id="name-set">Set window.name</button>
+      <button type="button" id="name-get">Read window.name</button>
+      <button type="button" id="state-set">Set history.state</button>
+      <button type="button" id="state-get">Read history.state</button>
+    </div>
+    <output class="log" id="tab-scoped-log"></output>
+  </section>
+
+  <section class="card" id="passkey">
+    <header><h2>Passkey large blob</h2> <span class="badge" id="pk-badge"></span></header>
+    <p class="summary">A passkey can carry a small blob of data, and the passkey syncs through the user's password manager (iCloud Keychain, for example), so the data can follow the user to another device with no server at all. Experimental: support depends on the browser and on the password manager, and many say "not supported" even when the browser has the API.</p>
+    <dl class="facts">
+      <dt>API</dt><dd>WebAuthn <code>largeBlob</code> extension, async, needs a fingerprint, face or PIN prompt for every read and write</dd>
+      <dt>Capacity</dt><dd>Small, set by the authenticator (often around 1 KB)</dd>
+      <dt>Needs</dt><dd>https or localhost. Not from a file on disk.</dd>
+    </dl>
+    <div class="row">
+      <label class="grow">Text to store<input type="text" id="pk-text" value="Synced through my passkey"></label>
+    </div>
+    <div class="row">
+      <button type="button" id="pk-create">Create a passkey</button>
+      <button type="button" id="pk-write" disabled>Write blob</button>
+      <button type="button" id="pk-read" disabled>Read blob</button>
+      <button type="button" id="pk-forget" disabled>Forget passkey</button>
+    </div>
+    <p class="small muted">"Forget" only drops this page's note of the passkey. Delete the passkey itself in your password manager.</p>
+    <output class="log" id="pk-log"></output>
+  </section>
+
+  <section class="card" id="gone">
+    <header><h2>Gone or not portable</h2></header>
+    <p class="summary">Things you'll still read about, and why they aren't here.</p>
+    <ul class="tight">
+      <li><strong>WebSQL</strong>: a SQLite database in the browser. Only Chrome and Safari ever shipped it, and Chrome removed it. SQLite compiled to WebAssembly, saving into OPFS, replaces it.</li>
+      <li><strong>Application Cache</strong>: offline caching through a manifest file. Removed from every browser in favor of service workers and the Cache API.</li>
+      <li><strong><code>webkitRequestFileSystem</code></strong>: Chrome's old sandboxed file system. Deprecated, replaced by OPFS.</li>
+      <li><strong>Storage Buckets</strong>: lets a page split its storage into buckets that can be evicted separately. Chrome and Edge only.</li>
+      <li><strong>Shared Storage</strong>: cross-site storage from Chrome's Privacy Sandbox for ads. No browser ships it now.</li>
+      <li><strong>Service workers</strong>: not storage, but the usual way to make a page work offline. A service worker must be its own file on the same origin, so a single-file app can't register one. The Cache API works without one, as the card above shows.</li>
+      <li><strong>Flash local shared objects, IE <code>userData</code>, Gears</strong>: gone with their plugins and browsers.</li>
+    </ul>
+  </section>
+
+  <footer>
+    Part of <a href="index.html">porta-pages</a>. Open with <code>#test</code> at the end of the URL to run the self-test.
+  </footer>
+</main>
+
+<script>
+'use strict';
+
+/* ===================== HELPERS ===================== */
+const $ = (id) => document.getElementById(id);
+const NS = 'storage-explorer';
+const TEST_PREFIX = 'porta-selftest-';
+const STAMP_KEY = NS + '-stamp';
+const encoder = new TextEncoder();
+const utf8Bytes = (s) => encoder.encode(s).length;
+
+function fmtBytes(n) {
+  if (n == null || !isFinite(n)) return '?';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? String(n) : n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0)) + ' ' + units[i];
+}
+
+function fmtAgo(iso) {
+  const ms = Date.now() - Date.parse(iso);
+  if (!isFinite(ms)) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + ' s ago';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return Math.round(s / 86400) + ' days ago';
+}
+
+function errText(e) {
+  if (!e) return 'unknown error';
+  return (e.name && e.name !== 'Error' ? e.name + ': ' : '') + (e.message || String(e));
+}
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k === 'html') n.innerHTML = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null) n.append(k);
+  return n;
+}
+
+function logTo(out, msg, kind) {
+  const line = el('div', { class: kind || null });
+  line.append(new Date().toLocaleTimeString() + '  ');
+  if (msg instanceof Node) line.append(msg); else line.append(msg);
+  out.prepend(line);
+  while (out.childNodes.length > 60) out.lastChild.remove();
+}
+
+function randomId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function randomBytes(n) {
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n; i += 65536) crypto.getRandomValues(out.subarray(i, Math.min(n, i + 65536)));
+  return out;
+}
+
+// Describes any stored value for the table: a short preview, its type, and its size in bytes.
+function describe(v) {
+  if (typeof v === 'string') return { preview: v.length > 120 ? v.slice(0, 120) + '…' : v, type: 'string', size: utf8Bytes(v) };
+  if (typeof Blob !== 'undefined' && v instanceof Blob) {
+    return { preview: (v.name ? v.name + ' ' : '') + '(' + (v.type || 'no type') + ')', type: v instanceof File ? 'File' : 'Blob', size: v.size };
+  }
+  if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return { preview: '(' + v.byteLength + ' bytes)', type: v.constructor.name, size: v.byteLength };
+  let json;
+  try { json = JSON.stringify(v); } catch (e) { json = String(v); }
+  if (json === undefined) json = String(v);
+  return { preview: json.length > 120 ? json.slice(0, 120) + '…' : json, type: v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v, size: utf8Bytes(json) };
+}
+
+/* ===================== COOKIES ===================== */
+function parseCookies(str) {
+  const out = [];
+  for (const part of str.split(';')) {
+    const s = part.trim();
+    if (!s) continue;
+    const i = s.indexOf('=');
+    const rawK = i < 0 ? '' : s.slice(0, i);
+    const rawV = i < 0 ? s : s.slice(i + 1);
+    let k = rawK, v = rawV;
+    try { k = decodeURIComponent(rawK); } catch (e) { /* keep raw */ }
+    try { v = decodeURIComponent(rawV); } catch (e) { /* keep raw */ }
+    out.push({ key: k, value: v });
+  }
+  return out;
+}
+
+function cookieString(key, value, opts) {
+  const o = opts || {};
+  let s = encodeURIComponent(key) + '=' + encodeURIComponent(value) + '; path=/';
+  if (o.maxAge != null) s += '; max-age=' + o.maxAge;
+  const sameSite = o.sameSite || 'Lax';
+  s += '; SameSite=' + sameSite;
+  if (o.secure || sameSite === 'None') s += '; Secure';
+  return s;
+}
+
+/* ===================== INDEXEDDB ===================== */
+let dbPromise = null;
+function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      let req;
+      try { req = indexedDB.open(NS, 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+        if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles');
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => { db.close(); dbPromise = null; };
+        resolve(db);
+      };
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new DOMException('Another tab is upgrading the database', 'AbortError'));
+    }).catch((e) => { dbPromise = null; throw e; });
+  }
+  return dbPromise;
+}
+
+function idb(storeName, mode, fn) {
+  return openDb().then((db) => new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    const reqs = fn(store);
+    tx.oncomplete = () => {
+      if (!reqs) resolve(undefined);
+      else if (reqs instanceof IDBRequest) resolve(reqs.result);
+      else resolve(Object.fromEntries(Object.entries(reqs).map(([k, r]) => [k, r.result])));
+    };
+    const why = () => tx.error || new DOMException('the browser aborted the transaction without saying why', 'UnknownError');
+    tx.onerror = () => reject(why());
+    tx.onabort = () => reject(why());
+  }));
+}
+
+/* ===================== CACHE API ===================== */
+// Cache keys must be http(s) URLs, but nothing is ever fetched from them.
+const CACHE_BASE = 'https://storage-explorer.invalid/kv/';
+const cacheUrl = (key) => CACHE_BASE + encodeURIComponent(key);
+const cacheKeyOf = (url) => decodeURIComponent(url.slice(CACHE_BASE.length));
+
+/* ===================== OPFS ===================== */
+const opfsName = (key) => encodeURIComponent(key).replace(/\./g, '%2E');
+const opfsKey = (name) => { try { return decodeURIComponent(name); } catch (e) { return name; } };
+async function opfsDir() {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle(NS, { create: true });
+}
+
+/* ===================== STORES ===================== */
+// Each store has the same async shape, so one card, the survival test and the self-test can drive them all.
+// probe() resolves to null when the store works here, or to a reason it doesn't.
+function webStorage(which) {
+  const get = () => window[which];
+  return {
+    async probe() {
+      try {
+        const s = get();
+        if (!s) return which + ' is missing';
+        s.setItem(NS + '-probe', '1'); s.removeItem(NS + '-probe');
+        return null;
+      } catch (e) { return errText(e); }
+    },
+    async set(k, v) { get().setItem(k, v); },
+    async get(k) { const v = get().getItem(k); return v === null ? undefined : v; },
+    async del(k) { get().removeItem(k); },
+    async list() {
+      const s = get(), out = [];
+      for (let i = 0; i < s.length; i++) { const k = s.key(i); out.push({ key: k, value: s.getItem(k) }); }
+      return out;
+    },
+    async clear() { get().clear(); },
+    sizeOf: (k, v) => (k.length + v.length) * 2,
+    sizeNote: 'UTF-16, 2 bytes per character',
+  };
+}
+
+const STORES = [
+  {
+    id: 'local', name: 'localStorage', short: 'localStorage',
+    summary: 'The simplest store: string keys and string values, kept until someone clears them. Every tab of the same origin shares it.',
+    facts: {
+      API: 'Synchronous. Each call blocks the page until it finishes, so big values make the page stutter.',
+      Holds: 'Strings only. Objects have to go through JSON.stringify.',
+      Capacity: 'About 5 million characters per origin in every major browser. Not part of the big quota.',
+      Lifetime: 'Until cleared, or evicted with the rest of the origin\'s data. Safari\'s 7-day rule applies.',
+      Scope: 'Origin. Shared by all tabs and windows. A private window gets its own copy that is deleted when it closes.',
+      'Other tabs': 'Hear about each change through the storage event.',
+    },
+    survives: 'Reload, closed tab, restart',
+    ...webStorage('localStorage'),
+  },
+  {
+    id: 'session', name: 'sessionStorage', short: 'sessionStorage',
+    summary: 'The same API as localStorage, but each tab has its own, and it ends when the tab does.',
+    facts: {
+      API: 'Synchronous',
+      Holds: 'Strings only',
+      Capacity: 'About 5 million characters, separate from localStorage',
+      Lifetime: 'Until the tab closes. Survives reloads, and some browsers bring it back with "reopen closed tab" or session restore.',
+      Scope: 'One tab and origin. "Duplicate tab" and links opened with window.open copy it into the new tab, which then goes its own way.',
+      'Other tabs': 'Can\'t see it at all.',
+    },
+    survives: 'Reload only',
+    ...webStorage('sessionStorage'),
+  },
+  {
+    id: 'cookie', name: 'Cookies (document.cookie)', short: 'Cookie',
+    summary: 'Made for servers: the browser sends every cookie back with each request to the site. Pages can read and write the ones that aren\'t HttpOnly.',
+    facts: {
+      API: 'Synchronous, through one string property that you have to parse yourself',
+      Holds: 'Strings. This page URL-encodes them.',
+      Capacity: 'About 4 KB per cookie (name and value together) and at least 50 per site, and they slow down every request.',
+      Lifetime: 'Session cookies end when the browser closes (unless it restores sessions). Others last until their max-age, which Chrome caps at 400 days and Safari at 7 days when a script sets it.',
+      Scope: 'Site and path, so subdomains can share them. Third-party cookies are blocked or partitioned in most browsers.',
+      'Other tabs': 'Not told. They see the change the next time they read document.cookie.',
+      'From a file': 'Chrome doesn\'t keep cookies for file:// pages at all.',
+    },
+    survives: 'Depends on max-age',
+    cookieOptions: true,
+    async probe() {
+      try {
+        if (!navigator.cookieEnabled) return 'cookies are turned off in this browser';
+        const k = NS + '-probe';
+        document.cookie = cookieString(k, '1', { secure: location.protocol === 'https:' });
+        const ok = parseCookies(document.cookie).some((c) => c.key === k);
+        document.cookie = cookieString(k, '', { maxAge: 0, secure: location.protocol === 'https:' });
+        return ok ? null : 'the browser ignored the cookie (' + (location.protocol === 'file:' ? 'pages opened from a file can\'t keep cookies here' : 'cookies may be blocked for this site') + ')';
+      } catch (e) { return errText(e); }
+    },
+    async set(k, v, opts) {
+      document.cookie = cookieString(k, v, Object.assign({ secure: location.protocol === 'https:' }, opts));
+      if (!parseCookies(document.cookie).some((c) => c.key === k) && !(opts && opts.maxAge === 0)) {
+        throw new Error('the browser refused the cookie (too big, or too many cookies?)');
+      }
+    },
+    async get(k) { const c = parseCookies(document.cookie).find((c) => c.key === k); return c ? c.value : undefined; },
+    async del(k) { document.cookie = cookieString(k, '', { maxAge: 0, secure: location.protocol === 'https:' }); },
+    async list() { return parseCookies(document.cookie); },
+    async clear() { for (const c of parseCookies(document.cookie)) await this.del(c.key); },
+    sizeOf: (k, v) => utf8Bytes(encodeURIComponent(k) + '=' + encodeURIComponent(v)),
+    sizeNote: 'as sent to the server',
+  },
+  {
+    id: 'cookiestore', name: 'Cookie Store API', short: 'Cookie Store',
+    summary: 'The same cookies as the card above, through a modern async API. Writes here show up there and the other way around.',
+    facts: {
+      API: 'Asynchronous (promises). cookieStore.get, set, delete and getAll.',
+      Holds: 'Strings',
+      Capacity: 'Same cookie limits',
+      Lifetime: 'Same as cookies. Set an expiry with the options below.',
+      Scope: 'Same as cookies. Only on https (and localhost).',
+      'Other tabs': 'Chrome fires a change event in every tab. Firefox and Safari don\'t have the event.',
+      Support: 'Chrome 87, Firefox 140, Safari 18.4. Feature-detected here.',
+    },
+    survives: 'Depends on expiry',
+    cookieOptions: true,
+    async probe() {
+      if (typeof cookieStore === 'undefined') return window.isSecureContext ? 'this browser doesn\'t have the Cookie Store API' : 'only available on https pages';
+      try {
+        const k = NS + '-probe';
+        await cookieStore.set({ name: k, value: '1', path: '/' });
+        const c = await cookieStore.get(k);
+        await cookieStore.delete({ name: k, path: '/' });
+        return c ? null : 'the browser ignored the cookie';
+      } catch (e) { return errText(e); }
+    },
+    async set(k, v, opts) {
+      const o = { name: k, value: v, path: '/', sameSite: ((opts && opts.sameSite) || 'Lax').toLowerCase() };
+      if (opts && opts.maxAge != null) o.expires = Date.now() + opts.maxAge * 1000;
+      await cookieStore.set(o);
+    },
+    async get(k) { const c = await cookieStore.get(k); return c ? c.value : undefined; },
+    async del(k) { await cookieStore.delete({ name: k, path: '/' }); },
+    async list() { return (await cookieStore.getAll()).map((c) => ({ key: c.name, value: c.value, meta: c.expires ? 'expires ' + new Date(c.expires).toLocaleString() : 'session' })); },
+    async clear() { for (const c of await cookieStore.getAll()) await cookieStore.delete({ name: c.name, path: c.path || '/' }); },
+    sizeOf: (k, v) => utf8Bytes(k + '=' + v),
+  },
+  {
+    id: 'idb', name: 'IndexedDB', short: 'IndexedDB',
+    summary: 'A real database in the browser: transactions, indexes, and values of almost any type, including files. The workhorse for local-first apps.',
+    facts: {
+      API: 'Asynchronous, event-based. Most apps wrap it in promises, as this page does.',
+      Holds: 'Anything structured clone can copy: strings, numbers, objects, arrays, dates, Blobs and Files, ArrayBuffers, Maps. Not functions or DOM nodes.',
+      Capacity: 'The origin\'s big quota, shared with the Cache API and OPFS. See "This page\'s origin" above.',
+      Lifetime: 'Until cleared or evicted. Ask to persist to protect it.',
+      Scope: 'Origin, shared by all tabs. Private windows keep it in memory or delete it on close.',
+      'Other tabs': 'Not told. Apps use BroadcastChannel, as this page does.',
+    },
+    survives: 'Reload, closed tab, restart',
+    blobs: 'structured',
+    async probe() {
+      if (typeof indexedDB === 'undefined') return 'indexedDB is missing';
+      try { await openDb(); } catch (e) { return errText(e); }
+      // WebKit can refuse Blobs in IndexedDB in some contexts (Playwright's WebKit does, for a page opened
+      // from a file) while everything else works. Find out up front, so the card can say so.
+      this.blobIssue = null;
+      try {
+        await idb('kv', 'readwrite', (st) => st.put(new Blob(['1']), NS + '-probe'));
+        await idb('kv', 'readwrite', (st) => st.delete(NS + '-probe'));
+      } catch (e) { this.blobIssue = 'this browser refuses to store Blobs and Files in IndexedDB here (' + errText(e) + '). Text and objects still work.'; }
+      return null;
+    },
+    set: (k, v) => idb('kv', 'readwrite', (s) => s.put(v, k)),
+    get: (k) => idb('kv', 'readonly', (s) => s.get(k)),
+    del: (k) => idb('kv', 'readwrite', (s) => s.delete(k)),
+    async list() {
+      const r = await idb('kv', 'readonly', (s) => ({ keys: s.getAllKeys(), values: s.getAll() }));
+      return r.keys.map((k, i) => ({ key: String(k), value: r.values[i] }));
+    },
+    clear: () => idb('kv', 'readwrite', (s) => s.clear()),
+  },
+  {
+    id: 'cache', name: 'Cache API', short: 'Cache API',
+    summary: 'Made for offline pages: stores HTTP requests with their responses. A page can use it directly, without a service worker, as a store for blobs.',
+    facts: {
+      API: 'Asynchronous (promises). caches.open, cache.put, match, delete and keys.',
+      Holds: 'Response objects: a body plus headers. Keys must look like http(s) URLs, even though nothing is fetched.',
+      Capacity: 'The origin\'s big quota, shared with IndexedDB and OPFS',
+      Lifetime: 'Until cleared or evicted. Never expires by itself: Cache-Control headers are ignored here.',
+      Scope: 'Origin. Only on https (and localhost) in most browsers.',
+      'Other tabs': 'Not told',
+    },
+    survives: 'Reload, closed tab, restart',
+    blobs: 'body',
+    async probe() {
+      if (typeof caches === 'undefined') return window.isSecureContext ? 'this browser doesn\'t have the Cache API' : 'only available on https pages';
+      try {
+        const c = await caches.open(NS);
+        await c.put(cacheUrl(NS + '-probe'), new Response('1'));
+        await c.delete(cacheUrl(NS + '-probe'));
+        return null;
+      } catch (e) { return errText(e); }
+    },
+    async set(k, v) {
+      const isBlob = v instanceof Blob;
+      const headers = { 'content-type': isBlob ? (v.type || 'application/octet-stream') : 'text/plain;charset=utf-8', 'x-stored-at': new Date().toISOString() };
+      if (isBlob && v.name) headers['x-file-name'] = encodeURIComponent(v.name);
+      await (await caches.open(NS)).put(cacheUrl(k), new Response(v, { headers }));
+    },
+    async get(k) {
+      const r = await (await caches.open(NS)).match(cacheUrl(k));
+      if (!r) return undefined;
+      const type = r.headers.get('content-type') || '';
+      if (type.startsWith('text/plain')) return r.text();
+      const blob = await r.blob();
+      const name = r.headers.get('x-file-name');
+      return name ? new File([blob], decodeURIComponent(name), { type: blob.type }) : blob;
+    },
+    async del(k) { await (await caches.open(NS)).delete(cacheUrl(k)); },
+    async list() {
+      const c = await caches.open(NS), out = [];
+      for (const req of await c.keys()) {
+        if (!req.url.startsWith(CACHE_BASE)) continue;
+        const k = cacheKeyOf(req.url);
+        out.push({ key: k, value: await this.get(k) });
+      }
+      return out;
+    },
+    async clear() { await caches.delete(NS); },
+  },
+  {
+    id: 'opfs', name: 'Origin private file system (OPFS)', short: 'OPFS',
+    summary: 'A hidden file system for the page: folders and files, with fast reads and writes. SQLite in WebAssembly saves its database here.',
+    facts: {
+      API: 'Asynchronous from the page. In a worker, sync access handles give the fastest local storage there is.',
+      Holds: 'Files (bytes). This page keeps each entry as a file in a folder named storage-explorer.',
+      Capacity: 'The origin\'s big quota, shared with IndexedDB and the Cache API',
+      Lifetime: 'Until cleared or evicted',
+      Scope: 'Origin. The user can\'t see these files on their disk.',
+      'Other tabs': 'Not told',
+      Support: 'All current browsers. Writing from the page (createWritable) needs Safari 26 or later.',
+    },
+    survives: 'Reload, closed tab, restart',
+    blobs: 'file',
+    async probe() {
+      if (!navigator.storage || !navigator.storage.getDirectory) return window.isSecureContext ? 'this browser doesn\'t have OPFS' : 'only available on https pages';
+      try {
+        const dir = await opfsDir();
+        const fh = await dir.getFileHandle(NS + '-probe', { create: true });
+        if (!fh.createWritable) { await dir.removeEntry(NS + '-probe'); return 'this browser can read OPFS but can only write to it from a worker (Safari before 26)'; }
+        const w = await fh.createWritable(); await w.write('1'); await w.close();
+        await dir.removeEntry(NS + '-probe');
+        return null;
+      } catch (e) { return errText(e); }
+    },
+    async set(k, v) {
+      const fh = await (await opfsDir()).getFileHandle(opfsName(k), { create: true });
+      const w = await fh.createWritable();
+      await w.write(v);
+      await w.close();
+    },
+    async get(k) {
+      try {
+        const f = await (await (await opfsDir()).getFileHandle(opfsName(k))).getFile();
+        return f;
+      } catch (e) {
+        if (e.name === 'NotFoundError') return undefined;
+        throw e;
+      }
+    },
+    async del(k) {
+      try { await (await opfsDir()).removeEntry(opfsName(k)); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    },
+    async list() {
+      const dir = await opfsDir(), out = [];
+      for await (const [name, h] of dir.entries()) {
+        if (h.kind !== 'file') continue;
+        const f = await h.getFile();
+        out.push({ key: opfsKey(name), value: f, meta: f.size <= 256 ? 'as text: ' + JSON.stringify(await f.text()) : null });
+      }
+      return out;
+    },
+    async clear() { const root = await navigator.storage.getDirectory(); await root.removeEntry(NS, { recursive: true }); },
+    // OPFS hands back Files; the table and the self-test want the text back for text entries.
+    readsAsFile: true,
+  },
+];
+
+const storeById = Object.fromEntries(STORES.map((s) => [s.id, s]));
+const availability = {};
+function probeAll() {
+  return Promise.all(STORES.map(async (s) => { availability[s.id] = await s.probe(); }));
+}
+
+/* ===================== CROSS-TAB ===================== */
+const TAB_ID = randomId();
+let channel = null;
+try { channel = new BroadcastChannel(NS); } catch (e) { channel = null; }
+
+function announce(store, op, key) {
+  if (channel) channel.postMessage({ from: TAB_ID, store, op, key });
+}
+
+function tabLog(msg, kind) { logTo($('tab-log'), msg, kind); }
+
+// Probes, experiments and the self-test write lots of throwaway keys. Other tabs don't need to hear about them.
+const isNoise = (key) => typeof key === 'string' && (key.startsWith(TEST_PREFIX) || /^storage-explorer-(probe|fill-|time-)/.test(key));
+
+/* ===================== STORE CARDS ===================== */
+const cards = {};
+
+function valueText(v) {
+  if (v === undefined) return '(nothing)';
+  const d = describe(v);
+  return d.type === 'string' ? JSON.stringify(v) : d.preview + '  [' + d.type + ', ' + fmtBytes(d.size) + ']';
+}
+
+function buildStoreCard(store) {
+  const log = el('output', { class: 'log' });
+  const badge = el('span', { class: 'badge', text: 'checking…' });
+  const keyIn = el('input', { type: 'text', value: 'greeting', 'aria-label': store.short + ' key', autocomplete: 'off' });
+  const valIn = el('textarea', { rows: '2', 'aria-label': store.short + ' value' }, 'hello, ' + store.short);
+  const fileIn = el('input', { type: 'file', class: 'hidden' });
+  let pickedFile = null;
+
+  const typeSel = store.blobs ? el('select', { 'aria-label': 'Value type' },
+    el('option', { value: 'text', text: 'Text' }),
+    store.blobs === 'structured' ? el('option', { value: 'json', text: 'JSON → object' }) : null,
+    el('option', { value: 'file', text: 'A file…' })) : null;
+
+  let maxAgeSel = null, sameSiteSel = null;
+  if (store.cookieOptions) {
+    maxAgeSel = el('select', {},
+      el('option', { value: '', text: 'Session (no expiry)' }),
+      el('option', { value: '60', text: '1 minute' }),
+      el('option', { value: '3600', text: '1 hour' }),
+      el('option', { value: '31536000', text: '1 year' }));
+    sameSiteSel = el('select', {},
+      el('option', { value: 'Lax', text: 'Lax' }),
+      el('option', { value: 'Strict', text: 'Strict' }),
+      el('option', { value: 'None', text: 'None (needs https)' }));
+  }
+
+  const tbody = el('tbody');
+  const count = el('span', { text: '' });
+  const sizeTotal = el('span', { class: 'muted', text: '' });
+  const table = el('div', { class: 'table-wrap' }, el('table', {},
+    el('thead', {}, el('tr', {}, el('th', { text: 'Key' }), el('th', { text: 'Value' }), el('th', { text: 'Type' }), el('th', { class: 'num', text: 'Size' }), el('th', {}))),
+    tbody));
+  const controls = [];
+  const btn = (label, fn, cls) => { const b = el('button', { type: 'button', class: cls || null, text: label, onclick: () => run(fn) }); controls.push(b); return b; };
+
+  async function run(fn) {
+    try { await fn(); } catch (e) { logTo(log, errText(e), 'err'); }
+  }
+
+  async function readValue() {
+    const kind = typeSel ? typeSel.value : 'text';
+    if (kind === 'file') {
+      if (!pickedFile) throw new Error('pick a file first');
+      return pickedFile;
+    }
+    if (kind === 'json') return JSON.parse(valIn.value);
+    return valIn.value;
+  }
+
+  async function refresh() {
+    if (availability[store.id]) return;
+    let rows;
+    try { rows = await store.list(); } catch (e) { logTo(log, 'list: ' + errText(e), 'err'); return; }
+    tbody.replaceChildren();
+    let total = 0;
+    for (const r of rows) {
+      const d = describe(r.value);
+      const size = store.sizeOf && typeof r.value === 'string' ? store.sizeOf(r.key, r.value) : d.size;
+      total += size;
+      tbody.append(el('tr', {},
+        el('td', { class: 'val', text: r.key }),
+        el('td', { class: 'val', text: d.preview + (r.meta ? '  (' + r.meta + ')' : '') }),
+        el('td', { text: d.type }),
+        el('td', { class: 'num', text: fmtBytes(size) }),
+        el('td', {}, el('button', { type: 'button', class: 'danger', text: 'Delete', 'aria-label': 'Delete ' + r.key, onclick: () => run(async () => { await store.del(r.key); announce(store.id, 'delete', r.key); logTo(log, 'deleted ' + r.key); await refresh(); }) }))));
+    }
+    if (!rows.length) tbody.append(el('tr', {}, el('td', { colspan: '5', class: 'muted', text: 'Nothing stored here yet.' })));
+    count.textContent = rows.length + (rows.length === 1 ? ' entry' : ' entries');
+    sizeTotal.textContent = ', ' + fmtBytes(total) + (store.sizeNote ? ' (' + store.sizeNote + ')' : '');
+  }
+
+  function cookieOpts() {
+    if (!store.cookieOptions) return undefined;
+    return { maxAge: maxAgeSel.value ? Number(maxAgeSel.value) : null, sameSite: sameSiteSel.value };
+  }
+
+  const setBtn = btn('Set', async () => {
+    const k = keyIn.value;
+    if (!k) throw new Error('enter a key');
+    const v = await readValue();
+    const t0 = performance.now();
+    await store.set(k, v, cookieOpts());
+    const ms = performance.now() - t0;
+    announce(store.id, 'set', k);
+    logTo(log, 'set ' + k + ' = ' + valueText(v) + '  (' + ms.toFixed(1) + ' ms)', 'ok');
+    await refresh();
+  });
+  const getBtn = btn('Get', async () => {
+    const k = keyIn.value;
+    const v = await store.get(k);
+    const line = el('span', { text: 'get ' + k + ' → ' + valueText(v) });
+    if (v instanceof Blob) {
+      if (store.readsAsFile && v.size < 4096) {
+        line.append('  text: ' + JSON.stringify(await v.text()));
+      }
+      line.append('  ', el('button', { type: 'button', text: 'Download', onclick: () => downloadBlob(v, v.name || k) }));
+    }
+    logTo(log, line);
+  });
+  const delBtn = btn('Delete', async () => {
+    const k = keyIn.value;
+    await store.del(k);
+    announce(store.id, 'delete', k);
+    logTo(log, 'deleted ' + k);
+    await refresh();
+  });
+  const clearBtn = btn('Clear all', async () => {
+    await store.clear();
+    announce(store.id, 'clear', '');
+    logTo(log, 'cleared everything this page can see in ' + store.short);
+    await refresh();
+  }, 'danger');
+
+  const fillMax = el('input', { type: 'number', min: '1', max: '100000', value: store.blobs ? '200' : '50', style: 'width: 6rem', 'aria-label': 'Stop after this many MB' });
+  const fillBtn = btn('Fill until full', () => fill(store, log, Number(fillMax.value) || 50).then(refresh));
+  const timeBtn = btn('Time ' + (store.cookieOptions ? 50 : 500) + ' writes', () => timeWrites(store, log).then(refresh));
+
+  if (typeSel) {
+    typeSel.addEventListener('change', () => {
+      if (typeSel.value === 'file') fileIn.click();
+      valIn.classList.toggle('hidden', typeSel.value === 'file');
+    });
+    fileIn.addEventListener('change', () => {
+      pickedFile = fileIn.files[0] || null;
+      if (pickedFile) {
+        if (keyIn.value === 'greeting') keyIn.value = pickedFile.name;
+        logTo(log, 'picked ' + pickedFile.name + ' (' + fmtBytes(pickedFile.size) + '). Press Set to store it.');
+      }
+    });
+  }
+
+  const reasonBox = el('div', { class: 'callout hidden' });
+  const body = el('div', {},
+    el('div', { class: 'row' },
+      el('label', { class: 'grow' }, 'Key', keyIn),
+      typeSel ? el('label', {}, 'Value type', typeSel) : null),
+    el('label', { class: 'row', style: 'display:block' }, el('span', { class: 'small muted', text: 'Value' }), valIn, fileIn),
+    store.cookieOptions ? el('div', { class: 'row' }, el('label', {}, 'Expires', maxAgeSel), el('label', {}, 'SameSite', sameSiteSel)) : null,
+    el('div', { class: 'row' }, setBtn, getBtn, delBtn, clearBtn),
+    el('details', { open: true }, el('summary', {}, 'Stored entries: ', count, sizeTotal), table),
+    el('div', { class: 'row' }, fillBtn, el('label', { style: 'flex-direction: row; align-items: center; gap: 0.375rem' }, 'stop at', fillMax, 'MB'), timeBtn),
+    log);
+
+  const facts = el('dl', { class: 'facts' }, Object.entries(store.facts).map(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+  const card = el('section', { class: 'card', id: 'card-' + store.id },
+    el('header', {}, el('h2', { text: store.name }), badge),
+    el('p', { class: 'summary', text: store.summary }),
+    facts, reasonBox, body);
+
+  cards[store.id] = {
+    card, refresh, log,
+    setAvailability(reason) {
+      if (reason) {
+        badge.textContent = 'Not available here'; badge.className = 'badge off';
+        reasonBox.textContent = 'Not available on this page: ' + reason + '.';
+        reasonBox.classList.remove('hidden');
+        body.classList.add('hidden');
+      } else if (store.blobIssue) {
+        badge.textContent = 'Partly works here'; badge.className = 'badge warn';
+        reasonBox.textContent = 'Note: ' + store.blobIssue;
+        reasonBox.classList.remove('hidden');
+        body.classList.remove('hidden');
+      } else {
+        badge.textContent = 'Works here'; badge.className = 'badge ok';
+        reasonBox.classList.add('hidden');
+        body.classList.remove('hidden');
+      }
+    },
+    setBusy(b) { for (const c of controls) c.disabled = b; },
+  };
+  return card;
+}
+
+/* ===================== EXPERIMENTS ===================== */
+// Writes ever bigger amounts until the store refuses, then removes what it wrote.
+async function fill(store, log, maxMB) {
+  const card = cards[store.id];
+  card.setBusy(true);
+  const prefix = NS + '-fill-';
+  const isString = !store.blobs;
+  // Strings: 256K characters a chunk. Blobs: 1 MiB of random bytes, so nothing can compress them.
+  const chunkChars = 256 * 1024;
+  let chunk = isString ? 'x'.repeat(chunkChars) : null;
+  let written = 0, n = 0, stopReason = 'reached the ' + maxMB + ' MB you set';
+  const limit = maxMB * 1024 * 1024;
+  const t0 = performance.now();
+  try {
+    if (store.id === 'cookie' || store.id === 'cookiestore') {
+      await fillCookies(store, log);
+      return;
+    }
+    logTo(log, 'filling…');
+    while (written < limit) {
+      const value = isString ? chunk : randomBytes(1024 * 1024);
+      try {
+        await store.set(prefix + n, value);
+      } catch (e) {
+        // A string store may still take a smaller piece: halve the chunk until even 1 KB fails.
+        if (isString && chunk.length > 1024) { chunk = chunk.slice(0, chunk.length >> 1); continue; }
+        stopReason = 'refused with ' + errText(e);
+        break;
+      }
+      written += isString ? (prefix.length + String(n).length + chunk.length) * 2 : 1024 * 1024;
+      n++;
+      if (n % 25 === 0) logTo(log, 'written ' + fmtBytes(written) + '…');
+    }
+    const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
+    logTo(log, 'Fill: stored ' + (isString ? (written / 2 / 1e6).toFixed(2) + ' million characters (' + fmtBytes(written) + ' as UTF-16)' : fmtBytes(written)) + ' in ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s, then ' + stopReason + '.' +
+      (est ? ' Origin usage at that point: ' + fmtBytes(est.usage) + ' of a ' + fmtBytes(est.quota) + ' quota.' : ''), 'ok');
+  } finally {
+    for (let i = 0; i <= n; i++) { try { await store.del(prefix + i); } catch (e) { /* already gone */ } }
+    if (n) logTo(log, 'removed the fill data');
+    card.setBusy(false);
+    updateEstimate();
+  }
+}
+
+async function fillCookies(store, log) {
+  const prefix = NS + '-fill-';
+  logTo(log, 'filling… Counting cookies makes the browser drop this site\'s oldest cookies, which can include your stamps.');
+  // Largest single cookie: binary search on the value length.
+  let lo = 0, hi = 8192;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    let ok = false;
+    try { await store.set(prefix + 'big', 'x'.repeat(mid)); ok = (await store.get(prefix + 'big') || '').length === mid; } catch (e) { ok = false; }
+    if (ok) lo = mid; else hi = mid - 1;
+  }
+  await store.del(prefix + 'big');
+  // How many small cookies fit before the browser starts dropping the old ones.
+  let count = 0;
+  for (let i = 0; i < 400; i++) {
+    await store.set(prefix + i, '1').catch(() => {});
+    const names = new Set((await store.list()).map((c) => c.key));
+    if (!names.has(prefix + i) || !names.has(prefix + 0)) break;
+    count = i + 1;
+  }
+  for (let i = 0; i <= count; i++) await store.del(prefix + i).catch(() => {});
+  logTo(log, 'Fill: the biggest single cookie was ' + lo + ' characters of value (' + fmtBytes(utf8Bytes(prefix + 'big=') + lo) + ' with its name). ' +
+    count + ' small cookies fit' + (count >= 400 ? ' (stopped at 400)' : ' before the browser dropped one') + '. All removed.', 'ok');
+}
+
+async function timeWrites(store, log) {
+  const card = cards[store.id];
+  card.setBusy(true);
+  const prefix = NS + '-time-';
+  // Browsers keep only about 150 cookies per site and drop the oldest, so cookies get a smaller run.
+  const N = store.cookieOptions ? 50 : 500;
+  // Longest gap between animation frames while the writes run: how much the page froze.
+  let longest = 0, last = performance.now(), watching = true;
+  const tick = (t) => { longest = Math.max(longest, t - last); last = t; if (watching) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  try {
+    const t0 = performance.now();
+    for (let i = 0; i < N; i++) await store.set(prefix + i, 'value ' + i);
+    const tw = performance.now() - t0;
+    const t1 = performance.now();
+    for (let i = 0; i < N; i++) await store.get(prefix + i);
+    const tr = performance.now() - t1;
+    watching = false;
+    logTo(log, N + ' writes: ' + tw.toFixed(0) + ' ms (' + (tw / N * 1000).toFixed(0) + ' µs each). ' + N + ' reads: ' + tr.toFixed(0) + ' ms. ' +
+      'Longest frame meanwhile: ' + longest.toFixed(0) + ' ms.' + (store.blobs ? ' Each write here is its own transaction, and batching many writes into one is much faster.' : ' Synchronous calls are fast for small values but block the page while they run.'), 'ok');
+  } finally {
+    watching = false;
+    for (let i = 0; i < N; i++) await store.del(prefix + i).catch(() => {});
+    card.setBusy(false);
+  }
+}
+
+/* ===================== ORIGIN AND QUOTA ===================== */
+async function updateEstimate() {
+  const dl = $('origin-facts');
+  const facts = [
+    ['Origin', location.origin === 'null' ? location.protocol + '// (an opaque origin: each browser treats files differently)' : location.origin],
+    ['Secure context', window.isSecureContext ? 'Yes, so secure-only APIs are on' : 'No: Cache API, OPFS, Cookie Store and passkeys are off'],
+  ];
+  if (navigator.storage && navigator.storage.estimate) {
+    try {
+      const e = await navigator.storage.estimate();
+      facts.push(['Usage', fmtBytes(e.usage) + ' of ' + fmtBytes(e.quota) + ' (' + (e.quota ? (e.usage / e.quota * 100).toFixed(e.usage / e.quota < 0.01 ? 3 : 1) : '?') + '%)']);
+      if (e.usageDetails) facts.push(['By mechanism', Object.entries(e.usageDetails).map(([k, v]) => k + ' ' + fmtBytes(v)).join(', ') || 'nothing yet']);
+    } catch (err) { facts.push(['Usage', errText(err)]); }
+    if (navigator.storage.persisted) {
+      try { facts.push(['Persistent', (await navigator.storage.persisted()) ? 'Yes: the browser won\'t evict this origin\'s data on its own' : 'No, best effort']); } catch (err) { /* not here */ }
+    }
+  } else {
+    facts.push(['Usage', 'navigator.storage isn\'t available here']);
+  }
+  facts.push(['Quota rules', 'Chrome: up to about 60% of the disk per origin. Firefox: the smaller of 10% of the disk or 10 GiB per site, more once persisted. Safari: up to about 60% of the disk per origin, 80% in total. The numbers above are what this browser reports, and some browsers pad them to stop fingerprinting.']);
+  dl.replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+}
+
+async function askPersist() {
+  const log = $('origin-log');
+  if (!navigator.storage || !navigator.storage.persist) { logTo(log, 'navigator.storage.persist isn\'t available here', 'err'); return; }
+  try {
+    const ok = await navigator.storage.persist();
+    logTo(log, ok ? 'Granted: this origin\'s data is now persistent.' : 'Not granted. The browser decided this site isn\'t used enough yet (Chrome, Safari) or you said no (Firefox).', ok ? 'ok' : null);
+  } catch (e) { logTo(log, errText(e), 'err'); }
+  updateEstimate();
+}
+
+/* ===================== SURVIVAL TEST ===================== */
+// Each target writes, reads and removes the stamp. A stamp is "<id> <iso time>".
+const SURVIVAL = [
+  { id: 'local', label: 'localStorage', usual: 'Reload, closed tab, restart. Private windows: until closed.' },
+  { id: 'session', label: 'sessionStorage', usual: 'Reload. Not a new tab.' },
+  { id: 'cookie-session', label: 'Session cookie', usual: 'Until the browser quits (longer with session restore)', store: 'cookie', opts: {} },
+  { id: 'cookie-year', label: 'Cookie, 1-year expiry', usual: 'Reload, closed tab, restart. Safari: 7 days.', store: 'cookie', opts: { maxAge: 31536000 } },
+  { id: 'idb', label: 'IndexedDB', usual: 'Reload, closed tab, restart' },
+  { id: 'cache', label: 'Cache API', usual: 'Reload, closed tab, restart' },
+  { id: 'opfs', label: 'OPFS', usual: 'Reload, closed tab, restart' },
+  { id: 'window-name', label: 'window.name', usual: 'Reload in the same tab', custom: {
+    available: () => null,
+    set: (v) => { window.name = v; },
+    get: () => (window.name.startsWith(STAMP_KEY + '=') ? window.name.slice(STAMP_KEY.length + 1) : undefined),
+    del: () => { if (window.name.startsWith(STAMP_KEY + '=')) window.name = ''; },
+    wrap: (v) => STAMP_KEY + '=' + v,
+  } },
+  { id: 'history-state', label: 'history.state', usual: 'Reload and Back/Forward in the same tab', custom: {
+    available: () => null,
+    set: (v) => { history.replaceState(Object.assign({}, history.state, { [STAMP_KEY]: v }), ''); },
+    get: () => (history.state && history.state[STAMP_KEY]) || undefined,
+    del: () => { const s = Object.assign({}, history.state); delete s[STAMP_KEY]; history.replaceState(s, ''); },
+  } },
+];
+
+async function survivalGet(t) {
+  if (t.custom) return t.custom.get();
+  const s = storeById[t.store || t.id];
+  if (availability[s.id]) return null;
+  const key = t.store ? STAMP_KEY + '-' + (t.opts.maxAge ? 'year' : 'session') : STAMP_KEY;
+  const v = await s.get(key);
+  return v instanceof Blob ? v.text() : v;
+}
+
+async function survivalSet(t, value) {
+  if (t.custom) { t.custom.set(t.custom.wrap ? t.custom.wrap(value) : value); return; }
+  const s = storeById[t.store || t.id];
+  if (availability[s.id]) return;
+  const key = t.store ? STAMP_KEY + '-' + (t.opts.maxAge ? 'year' : 'session') : STAMP_KEY;
+  if (value == null) await s.del(key); else await s.set(key, value, t.opts);
+}
+
+async function renderSurvival() {
+  const tbody = $('survival-table').tBodies[0];
+  const rows = [];
+  for (const t of SURVIVAL) {
+    const off = !t.custom && availability[t.store || t.id];
+    let found, err = null;
+    if (!off) { try { found = await survivalGet(t); } catch (e) { err = errText(e); } }
+    const [id, at] = typeof found === 'string' ? found.split(' ') : [];
+    rows.push(el('tr', {},
+      el('td', { text: t.label }),
+      el('td', { class: 'mono', text: off ? 'not available here' : err ? err : id || '—' }),
+      el('td', { text: at ? new Date(at).toLocaleString() + ' (' + fmtAgo(at) + ')' : '' }),
+      el('td', { class: 'small', text: t.usual })));
+  }
+  tbody.replaceChildren(...rows);
+}
+
+async function stampAll(remove) {
+  const value = remove ? null : randomId() + ' ' + new Date().toISOString();
+  const failed = [];
+  for (const t of SURVIVAL) {
+    try {
+      if (remove && t.custom) t.custom.del(); else await survivalSet(t, value);
+    } catch (e) { failed.push(t.label + ': ' + errText(e)); }
+  }
+  for (const s of STORES) if (s.id !== 'cookiestore') announce(s.id, remove ? 'delete' : 'set', STAMP_KEY);
+  $('stamp-note').textContent = (remove ? 'Stamps removed.' : 'Stamped ' + value.split(' ')[0] + '. Now reload, close the tab, or open another window, and come back.') +
+    (failed.length ? ' Failed: ' + failed.join('; ') : '');
+  await renderSurvival();
+  for (const s of STORES) if (!availability[s.id]) cards[s.id].refresh();
+}
+
+/* ===================== REAL FILES ===================== */
+let savedHandle = null;
+function setupFiles() {
+  const log = $('file-log');
+  const hasPickers = typeof window.showSaveFilePicker === 'function';
+  $('fsa-badge').textContent = hasPickers ? 'File pickers available' : 'Download and open only (no file pickers in this browser)';
+  $('fsa-badge').className = 'badge ' + (hasPickers ? 'ok' : 'warn');
+  for (const b of document.querySelectorAll('.fsa')) b.classList.toggle('hidden', !hasPickers);
+
+  $('file-download').onclick = () => {
+    downloadBlob(new Blob([$('file-text').value], { type: 'text/plain' }), 'storage-explorer.txt');
+    logTo(log, 'downloaded storage-explorer.txt. Each download is a new file.');
+  };
+  $('file-upload').onclick = async () => {
+    if (window.showOpenFilePicker) {
+      try {
+        const [h] = await window.showOpenFilePicker();
+        await useHandle(h);
+        $('file-text').value = await (await h.getFile()).text();
+        logTo(log, 'opened ' + h.name + ' with the picker. "Save again" now writes back to it.', 'ok');
+      } catch (e) { if (e.name !== 'AbortError') logTo(log, errText(e), 'err'); }
+      return;
+    }
+    $('file-input').click();
+  };
+  $('file-input').onchange = async () => {
+    const f = $('file-input').files[0];
+    if (!f) return;
+    $('file-text').value = f.size > 1e6 ? '(file is ' + fmtBytes(f.size) + ', showing the first 1 MB)\n' + (await f.slice(0, 1e6).text()) : await f.text();
+    logTo(log, 'read ' + f.name + ' (' + fmtBytes(f.size) + '). The page got a copy: it can\'t write back to the file.', 'ok');
+    $('file-input').value = '';
+  };
+  $('fsa-save').onclick = async () => {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: 'storage-explorer.txt', types: [{ description: 'Text', accept: { 'text/plain': ['.txt'] } }] });
+      await writeHandle(h);
+      await useHandle(h);
+      logTo(log, 'saved to ' + h.name + '. The handle is kept in IndexedDB, so "Save again" works after a reload too.', 'ok');
+    } catch (e) { if (e.name !== 'AbortError') logTo(log, errText(e), 'err'); }
+  };
+  $('fsa-resave').onclick = async () => {
+    try {
+      if (savedHandle.requestPermission && (await savedHandle.requestPermission({ mode: 'readwrite' })) !== 'granted') {
+        logTo(log, 'permission to write ' + savedHandle.name + ' was refused', 'err');
+        return;
+      }
+      await writeHandle(savedHandle);
+      logTo(log, 'saved again to ' + savedHandle.name + ', no download, no picker', 'ok');
+    } catch (e) { logTo(log, errText(e), 'err'); }
+  };
+  if (hasPickers && !availability.idb) {
+    idb('handles', 'readonly', (s) => s.get('file')).then((h) => {
+      if (h) { savedHandle = h; $('fsa-resave').disabled = false; logTo(log, 'found the handle for ' + h.name + ' from an earlier visit'); }
+    }).catch(() => {});
+  }
+}
+async function writeHandle(h) {
+  const w = await h.createWritable();
+  await w.write($('file-text').value);
+  await w.close();
+}
+async function useHandle(h) {
+  savedHandle = h;
+  $('fsa-resave').disabled = false;
+  if (!availability.idb) await idb('handles', 'readwrite', (s) => s.put(h, 'file')).catch(() => {});
+}
+
+/* ===================== URL ===================== */
+const URL_PREFIX = '#d=';
+function toBase64Url(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function fromBase64Url(s) {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+async function pipeBytes(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+async function encodeFragment(text) {
+  return toBase64Url(await pipeBytes(encoder.encode(text), new CompressionStream('deflate-raw')));
+}
+async function decodeFragment(s) {
+  return new TextDecoder().decode(await pipeBytes(fromBase64Url(s), new DecompressionStream('deflate-raw')));
+}
+function setupUrl() {
+  const log = $('url-log');
+  $('url-put').onclick = async () => {
+    try {
+      const text = $('url-text').value;
+      const frag = await encodeFragment(text);
+      history.replaceState(history.state, '', URL_PREFIX + frag);
+      logTo(log, 'the URL now holds ' + utf8Bytes(text) + ' bytes of text in ' + frag.length + ' characters (compressed, then base64). Whole link: ' + location.href.length + ' characters. Reload, or bookmark it.', 'ok');
+    } catch (e) { logTo(log, errText(e), 'err'); }
+  };
+  $('url-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); logTo(log, 'copied the link'); } catch (e) { logTo(log, 'couldn\'t copy: ' + errText(e), 'err'); }
+  };
+  $('url-clear').onclick = () => {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    logTo(log, 'removed the data from the URL');
+  };
+  if (location.hash.startsWith(URL_PREFIX)) {
+    decodeFragment(location.hash.slice(URL_PREFIX.length)).then((text) => {
+      $('url-text').value = text;
+      logTo(log, 'read ' + utf8Bytes(text) + ' bytes back out of the URL', 'ok');
+    }).catch((e) => logTo(log, 'the URL has data this page couldn\'t read: ' + errText(e), 'err'));
+  }
+}
+
+/* ===================== TAB-SCOPED ===================== */
+function setupTabScoped() {
+  const log = $('tab-scoped-log');
+  $('name-set').onclick = () => { window.name = $('tab-value').value; logTo(log, 'window.name = ' + JSON.stringify(window.name), 'ok'); };
+  $('name-get').onclick = () => logTo(log, 'window.name is ' + JSON.stringify(window.name));
+  $('state-set').onclick = () => {
+    history.replaceState(Object.assign({}, history.state, { value: $('tab-value').value, at: new Date().toISOString() }), '');
+    logTo(log, 'history.state = ' + JSON.stringify(history.state), 'ok');
+  };
+  $('state-get').onclick = () => logTo(log, 'history.state is ' + JSON.stringify(history.state));
+}
+
+/* ===================== PASSKEY LARGE BLOB ===================== */
+const PK_KEY = NS + '-passkey-id';
+function setupPasskey() {
+  const log = $('pk-log');
+  const has = typeof PublicKeyCredential !== 'undefined' && navigator.credentials && window.isSecureContext && location.protocol !== 'file:';
+  $('pk-badge').textContent = has ? 'Experimental' : 'Not available here';
+  $('pk-badge').className = 'badge ' + (has ? 'warn' : 'off');
+  const btns = ['pk-create', 'pk-write', 'pk-read', 'pk-forget'].map($);
+  if (!has) {
+    for (const b of btns) b.disabled = true;
+    logTo(log, 'Passkeys need https or localhost, and a browser with WebAuthn.');
+    return;
+  }
+  let credId = null;
+  try { credId = localStorage.getItem(PK_KEY); } catch (e) { /* no localStorage */ }
+  const sync = () => { $('pk-write').disabled = $('pk-read').disabled = $('pk-forget').disabled = !credId; };
+  sync();
+  const challenge = () => crypto.getRandomValues(new Uint8Array(32));
+
+  $('pk-create').onclick = async () => {
+    try {
+      const cred = await navigator.credentials.create({ publicKey: {
+        rp: { name: 'Storage explorer' },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'storage-explorer', displayName: 'Storage explorer demo' },
+        challenge: challenge(),
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+        extensions: { largeBlob: { support: 'preferred' } },
+      } });
+      const lb = cred.getClientExtensionResults().largeBlob;
+      credId = toBase64Url(new Uint8Array(cred.rawId));
+      try { localStorage.setItem(PK_KEY, credId); } catch (e) { /* keep it in memory */ }
+      sync();
+      logTo(log, lb && lb.supported ? 'Created a passkey that supports large blobs.' : 'Created a passkey, but it doesn\'t support large blobs here (' + (lb ? 'supported: false' : 'no largeBlob result') + '). Delete it in your password manager.', lb && lb.supported ? 'ok' : 'err');
+    } catch (e) { logTo(log, errText(e), 'err'); }
+  };
+  const getWith = (largeBlob) => navigator.credentials.get({ publicKey: {
+    challenge: challenge(), userVerification: 'preferred',
+    allowCredentials: [{ type: 'public-key', id: fromBase64Url(credId) }],
+    extensions: { largeBlob },
+  } });
+  $('pk-write').onclick = async () => {
+    try {
+      const a = await getWith({ write: encoder.encode($('pk-text').value) });
+      const r = a.getClientExtensionResults().largeBlob;
+      logTo(log, r && r.written ? 'Wrote ' + utf8Bytes($('pk-text').value) + ' bytes into the passkey.' : 'The authenticator didn\'t write the blob.', r && r.written ? 'ok' : 'err');
+    } catch (e) { logTo(log, errText(e), 'err'); }
+  };
+  $('pk-read').onclick = async () => {
+    try {
+      const a = await getWith({ read: true });
+      const r = a.getClientExtensionResults().largeBlob;
+      logTo(log, r && r.blob ? 'Read back: ' + JSON.stringify(new TextDecoder().decode(r.blob)) : 'No blob came back.', r && r.blob ? 'ok' : 'err');
+    } catch (e) { logTo(log, errText(e), 'err'); }
+  };
+  $('pk-forget').onclick = () => {
+    credId = null;
+    try { localStorage.removeItem(PK_KEY); } catch (e) { /* fine */ }
+    sync();
+    logTo(log, 'Forgot the passkey on this page. It is still in your password manager.');
+  };
+}
+
+/* ===================== CROSS-TAB WIRING ===================== */
+function setupTabs() {
+  $('open-tab-btn').onclick = () => window.open(location.pathname + location.search, '_blank');
+  $('clear-tab-log').onclick = () => $('tab-log').replaceChildren();
+  window.addEventListener('storage', (e) => {
+    if (isNoise(e.key)) return;
+    const area = e.storageArea === window.localStorage ? 'localStorage' : 'sessionStorage';
+    tabLog('storage event (built in): ' + area + ' ' + (e.key === null ? 'cleared' : e.key + ' → ' + (e.newValue === null ? '(removed)' : JSON.stringify(e.newValue.slice(0, 60)))), 'ok');
+  });
+  if (typeof cookieStore !== 'undefined' && 'onchange' in cookieStore) {
+    cookieStore.addEventListener('change', (e) => {
+      const parts = e.changed.map((c) => 'set ' + c.name).concat(e.deleted.map((c) => 'deleted ' + c.name)).filter((p) => !isNoise(p.replace(/^(set|deleted) /, '')));
+      if (!parts.length) return;
+      tabLog('cookieStore change event (built in): ' + parts.join(', '), 'ok');
+      for (const id of ['cookie', 'cookiestore']) if (cards[id] && !availability[id]) cards[id].refresh();
+    });
+  }
+  if (channel) {
+    channel.onmessage = (e) => {
+      const m = e.data || {};
+      if (m.from === TAB_ID || !storeById[m.store]) return;
+      tabLog('BroadcastChannel (from this page\'s code): another tab did ' + m.op + ' ' + (m.key || '') + ' in ' + storeById[m.store].short);
+      if (cards[m.store] && !availability[m.store]) cards[m.store].refresh();
+      renderSurvival();
+    };
+  } else {
+    tabLog('BroadcastChannel isn\'t available here.', 'err');
+  }
+  tabLog('This tab is ' + TAB_ID + '. Changes made in other tabs show up here.');
+}
+
+/* ===================== SELF-TEST ===================== */
+async function selfTest() {
+  const failures = [];
+  let total = 0;
+  const check = (name, cond) => { total++; if (!cond) failures.push(name); };
+  const eq = (name, got, want) => { total++; if (got !== want) failures.push(name + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); };
+
+  // Pure helpers.
+  eq('fmtBytes 0', fmtBytes(0), '0 B');
+  eq('fmtBytes 1536', fmtBytes(1536), '1.50 KB');
+  eq('fmtBytes 5 MiB', fmtBytes(5 * 1024 * 1024), '5.00 MB');
+  eq('utf8Bytes counts multi-byte characters', utf8Bytes('é€😀'), 9);
+  const parsed = parseCookies('a=1; b%20c=d%3Be; empty=; bad=%E0%A4%A');
+  eq('parseCookies count', parsed.length, 4);
+  eq('parseCookies decodes names', parsed[1].key, 'b c');
+  eq('parseCookies decodes values', parsed[1].value, 'd;e');
+  eq('parseCookies keeps undecodable values', parsed[3].value, '%E0%A4%A');
+  eq('cookieString encodes and adds attributes', cookieString('a b', 'c;d', { maxAge: 60 }), 'a%20b=c%3Bd; path=/; max-age=60; SameSite=Lax');
+  check('cookieString adds Secure for SameSite=None', /; Secure$/.test(cookieString('a', 'b', { sameSite: 'None' })));
+  eq('describe string', describe('hi').type, 'string');
+  eq('describe object', describe({ a: 1 }).preview, '{"a":1}');
+  eq('describe blob size', describe(new Blob(['abc'])).size, 3);
+  eq('cache keys round-trip', cacheKeyOf(cacheUrl('a/b c?')), 'a/b c?');
+  eq('OPFS names round-trip', opfsKey(opfsName('../a b.txt')), '../a b.txt');
+  check('OPFS names have no dots or slashes', !/[./]/.test(opfsName('../a/b.txt')));
+  const sample = 'Hello, world! ' + 'é€😀 '.repeat(50);
+  eq('URL fragment round-trips', await decodeFragment(await encodeFragment(sample)), sample);
+  check('URL fragment is URL-safe', /^[A-Za-z0-9_-]+$/.test(await encodeFragment(sample)));
+  check('URL fragment compresses repeated text', (await encodeFragment('a'.repeat(5000))).length < 200);
+
+  // Every store either works or says why not.
+  await probeAll();
+  eq('localStorage works on this page', availability.local, null);
+  for (const s of STORES) {
+    const reason = availability[s.id];
+    if (reason) { check(s.short + ' gives a reason when it is off', typeof reason === 'string' && reason.length > 0); continue; }
+    const k = TEST_PREFIX + s.id + '-key';
+    // Cookie Store refuses some characters that document.cookie takes once URL-encoded.
+    const text = s.id === 'cookiestore' ? 'value 123' : 'value é€😀 ;=';
+    try {
+      await s.set(k, text);
+      let got = await s.get(k);
+      if (got instanceof Blob) got = await got.text();
+      eq(s.short + ' reads back what it wrote', got, text);
+      const listed = (await s.list()).find((r) => r.key === k);
+      check(s.short + ' lists the entry', !!listed);
+      await s.del(k);
+      eq(s.short + ' deletes it', await s.get(k), undefined);
+      if (s.blobIssue) check(s.short + ' explains why Blobs fail', /Blobs/.test(s.blobIssue));
+      else if (s.blobs) {
+        const blob = new Blob([new Uint8Array([1, 2, 3, 250])], { type: 'application/octet-stream' });
+        await s.set(k, blob);
+        const back = await s.get(k);
+        check(s.short + ' stores a Blob', back instanceof Blob);
+        eq(s.short + ' Blob bytes survive', back && Array.from(new Uint8Array(await back.arrayBuffer())).join(), '1,2,3,250');
+        await s.del(k);
+      }
+      if (s.blobs === 'structured') {
+        await s.set(k, { n: 1, list: [1, 2], when: new Date(0) });
+        const o = await s.get(k);
+        check(s.short + ' keeps structured objects', o && o.n === 1 && o.list.length === 2 && o.when instanceof Date);
+        await s.del(k);
+      }
+    } catch (e) {
+      failures.push(s.short + ' threw ' + errText(e)); total++;
+      try { await s.del(k); } catch (e2) { /* best effort */ }
+    }
+  }
+
+  // The survival stamp round-trips through the tab-scoped targets without touching the user's own stamp.
+  const nameBefore = window.name, stateBefore = history.state;
+  const nameT = SURVIVAL.find((t) => t.id === 'window-name');
+  nameT.custom.set(nameT.custom.wrap('abc 2020-01-01T00:00:00.000Z'));
+  eq('window.name stamp reads back', nameT.custom.get(), 'abc 2020-01-01T00:00:00.000Z');
+  window.name = nameBefore;
+  history.replaceState(stateBefore, '');
+
+  // The page itself.
+  for (const s of STORES) check('card for ' + s.short + ' is on the page', !!$('card-' + s.id));
+  eq('survival table has a row per target', $('survival-table').tBodies[0].rows.length, SURVIVAL.length);
+  check('origin facts are filled in', $('origin-facts').children.length >= 4);
+
+  return { total, failures };
+}
+
+function runTestsIfRequested() {
+  if (location.hash !== '#test') return;
+  const p = window.portaTestResult = ready.then(selfTest);
+  p.then((r) => {
+    let box = $('test-report');
+    if (!box) { box = el('div', { id: 'test-report', role: 'status' }); document.body.append(box); }
+    box.className = r.failures.length ? 'fail' : 'pass';
+    box.textContent = r.failures.length
+      ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map((f) => '✗ ' + f).join('\n')
+      : 'Self-test: all ' + r.total + ' checks passed';
+  });
+}
+
+/* ===================== BOOT ===================== */
+const container = $('store-cards');
+for (const s of STORES) container.append(buildStoreCard(s));
+$('estimate-btn').onclick = updateEstimate;
+$('persist-btn').onclick = askPersist;
+$('stamp-btn').onclick = () => stampAll(false);
+$('unstamp-btn').onclick = () => stampAll(true);
+setupTabs();
+setupUrl();
+setupTabScoped();
+setupPasskey();
+
+const ready = probeAll().then(async () => {
+  for (const s of STORES) {
+    cards[s.id].setAvailability(availability[s.id]);
+    if (!availability[s.id]) await cards[s.id].refresh();
+  }
+  setupFiles();
+  await Promise.all([updateEstimate(), renderSurvival()]);
+});
+runTestsIfRequested();
+window.addEventListener('hashchange', runTestsIfRequested);
+</script>
+</body>
+</html>
