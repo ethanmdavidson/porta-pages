@@ -31,9 +31,24 @@
   mechanisms are off, and the card says why: that is part of what there
   is to learn.
 
-  Nothing leaves your browser. Everything the page stores is under
-  names that start with "storage-explorer", and "Clear all" on each card
-  clears only what this page can see in that mechanism.
+  Three remote options show what it takes to keep data on someone
+  else's servers, so it can follow the user to another device:
+  - Nostr: public relays, no account. The page makes a key pair (kept in
+    localStorage) and stores each entry as a signed NIP-78 event,
+    encrypted by default so only that key can read it.
+  - GitHub Gist: paste a classic personal access token with the "gist"
+    scope. Entries are files in one secret gist on your account. The
+    token stays in the tab (sessionStorage).
+  - Google Drive: "Sign in with Google", then entries are files in the
+    hidden appDataFolder of your Drive. This needs an OAuth client ID
+    (GOOGLE_CLIENT_ID below, or paste your own in the card) whose
+    redirect URIs include this page's URL, so it only works over https
+    or on localhost.
+
+  Nothing leaves your browser until you connect one of those. Everything
+  the page stores is under names that start with "storage-explorer", and
+  "Clear all" on each card clears only what this page can see in that
+  mechanism.
 
   Open this file with #test at the end of the URL to run the built-in
   self-test and show the results on the page. It writes and removes its
@@ -42,7 +57,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src https://api.github.com https://gist.githubusercontent.com https://www.googleapis.com https://oauth2.googleapis.com wss:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Storage explorer</title>
 <meta name="description" content="Write, read, fill and time every kind of browser storage, and see what survives a reload, a closed tab or a private window.">
@@ -133,7 +148,7 @@
 <body>
 <main>
   <h1>Storage explorer</h1>
-  <p class="lede">Every way a web page can keep data in your browser, side by side. Write, read and list entries, push each one until it's full, and see what survives a reload, a closed tab or a private window. Nothing leaves your browser.</p>
+  <p class="lede">Every way a web page can keep data in your browser, side by side. Write, read and list entries, push each one until it's full, and see what survives a reload, a closed tab or a private window. Nothing leaves your browser unless you connect one of the remote options.</p>
 
   <nav class="toc" aria-label="Sections">
     <a href="#here">This page's origin</a>
@@ -144,6 +159,7 @@
     <a href="#url">The URL</a>
     <a href="#tab-scoped">Tab-scoped</a>
     <a href="#passkey">Passkey</a>
+    <a href="#remote">Remote: Nostr, Gist, Google Drive</a>
     <a href="#gone">Gone or not portable</a>
   </nav>
 
@@ -265,6 +281,10 @@
     <p class="small muted">"Forget" only drops this page's note of the passkey. Delete the passkey itself in your password manager.</p>
     <output class="log" id="pk-log"></output>
   </section>
+
+  <h2 id="remote" style="margin: 1.5rem 0 0.25rem">Remote: Nostr, Gist, Google Drive</h2>
+  <p class="muted" style="margin: 0 0 0.75rem">Storage on someone else's servers, so the data can follow the user to another device. These are the only parts of the page that talk to the network, and only after you connect them. Each one shows a different deal: no account at all (Nostr), an account plus a pasted token (GitHub), and "Sign in with Google", which needs the site to register with Google first.</p>
+  <div id="remote-cards"></div>
 
   <section class="card" id="gone">
     <header><h2>Gone or not portable</h2></header>
@@ -724,7 +744,625 @@ const STORES = [
   },
 ];
 
-const storeById = Object.fromEntries(STORES.map((s) => [s.id, s]));
+/* ===================== REMOTE: SHARED ===================== */
+const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+function hexToBytes(h) {
+  if (!/^([0-9a-f]{2})*$/i.test(h)) throw new Error('not hex');
+  return Uint8Array.from(h.match(/../g) || [], (x) => parseInt(x, 16));
+}
+const concatBytes = (...arrs) => {
+  const out = new Uint8Array(arrs.reduce((n, a) => n + a.length, 0));
+  let i = 0;
+  for (const a of arrs) { out.set(a, i); i += a.length; }
+  return out;
+};
+const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+
+async function httpJson(url, opts) {
+  const res = await fetch(url, opts);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const j = await res.json(); msg = (j.error && (j.error.message || j.error)) || j.message || msg; } catch (e) { /* not JSON */ }
+    const err = new Error('HTTP ' + res.status + ': ' + (typeof msg === 'string' ? msg : JSON.stringify(msg)));
+    err.status = res.status;
+    throw err;
+  }
+  return res.status === 204 ? null : res.headers.get('content-type') && res.headers.get('content-type').includes('json') ? res.json() : res.text();
+}
+
+// Small helper for the connect panels: a box of controls above the card's key/value form.
+function panel(...kids) { return el('div', { class: 'callout', style: 'background: var(--accent-bg); color: inherit' }, ...kids); }
+
+/* ===================== NOSTR: SECP256K1 + BIP-340 ===================== */
+// Schnorr signatures over secp256k1, as Nostr uses (BIP-340). WebCrypto has no secp256k1, so it's here, on BigInt.
+// Not constant-time: fine for a demo key, not for guarding real value.
+const SECP = {
+  P: 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fn,
+  N: 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n,
+  Gx: 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798n,
+  Gy: 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8n,
+};
+const modP = (a) => { const r = a % SECP.P; return r < 0n ? r + SECP.P : r; };
+const modN = (a) => { const r = a % SECP.N; return r < 0n ? r + SECP.N : r; };
+function powMod(b, e, m) {
+  let r = 1n; b %= m;
+  while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; }
+  return r;
+}
+// Points in Jacobian coordinates [X, Y, Z]; null is the point at infinity.
+function jDouble(p) {
+  if (!p || p[1] === 0n) return null;
+  const [X, Y, Z] = p;
+  const YY = modP(Y * Y), S = modP(4n * X * YY), M = modP(3n * X * X);
+  const X3 = modP(M * M - 2n * S);
+  return [X3, modP(M * (S - X3) - 8n * YY * YY), modP(2n * Y * Z)];
+}
+function jAdd(p, q) {
+  if (!p) return q;
+  if (!q) return p;
+  const [X1, Y1, Z1] = p, [X2, Y2, Z2] = q;
+  const Z1Z1 = modP(Z1 * Z1), Z2Z2 = modP(Z2 * Z2);
+  const U1 = modP(X1 * Z2Z2), U2 = modP(X2 * Z1Z1);
+  const S1 = modP(Y1 * Z2 * Z2Z2), S2 = modP(Y2 * Z1 * Z1Z1);
+  if (U1 === U2) return S1 === S2 ? jDouble(p) : null;
+  const H = modP(U2 - U1), R = modP(S2 - S1), HH = modP(H * H), HHH = modP(H * HH);
+  const X3 = modP(R * R - HHH - 2n * U1 * HH);
+  return [X3, modP(R * (U1 * HH - X3) - S1 * HHH), modP(H * Z1 * Z2)];
+}
+function jMul(k, p) {
+  let r = null;
+  for (let a = p; k > 0n; k >>= 1n, a = jDouble(a)) if (k & 1n) r = jAdd(r, a);
+  return r;
+}
+function toAffine(p) {
+  if (!p) return null;
+  const zi = powMod(p[2], SECP.P - 2n, SECP.P), zi2 = modP(zi * zi);
+  return { x: modP(p[0] * zi2), y: modP(p[1] * zi2 * zi) };
+}
+const G = [SECP.Gx, SECP.Gy, 1n];
+const bigOf = (b) => BigInt('0x' + (bytesToHex(b) || '0'));
+const bytesOf32 = (n) => hexToBytes(n.toString(16).padStart(64, '0'));
+function liftX(x) {
+  if (x >= SECP.P) return null;
+  const c = modP(x * x * x + 7n), y = powMod(c, (SECP.P + 1n) / 4n, SECP.P);
+  if (modP(y * y) !== c) return null;
+  return [x, y & 1n ? SECP.P - y : y, 1n];
+}
+async function taggedHash(tag, ...parts) {
+  const t = await sha256(encoder.encode(tag));
+  return sha256(concatBytes(t, t, ...parts));
+}
+function schnorrPublicKey(secret) {
+  const d = bigOf(secret);
+  if (d <= 0n || d >= SECP.N) throw new Error('invalid secret key');
+  return bytesOf32(toAffine(jMul(d, G)).x);
+}
+async function schnorrSign(msg, secret, aux) {
+  let d = bigOf(secret);
+  if (d <= 0n || d >= SECP.N) throw new Error('invalid secret key');
+  const P = toAffine(jMul(d, G));
+  if (P.y & 1n) d = SECP.N - d;
+  const px = bytesOf32(P.x);
+  const t = bytesOf32(d ^ bigOf(await taggedHash('BIP0340/aux', aux || crypto.getRandomValues(new Uint8Array(32)))));
+  const k0 = modN(bigOf(await taggedHash('BIP0340/nonce', t, px, msg)));
+  if (k0 === 0n) throw new Error('bad nonce');
+  const R = toAffine(jMul(k0, G));
+  const k = R.y & 1n ? SECP.N - k0 : k0;
+  const rx = bytesOf32(R.x);
+  const e = modN(bigOf(await taggedHash('BIP0340/challenge', rx, px, msg)));
+  return concatBytes(rx, bytesOf32(modN(k + e * d)));
+}
+async function schnorrVerify(sig, msg, pub) {
+  const P = liftX(bigOf(pub));
+  const r = bigOf(sig.subarray(0, 32)), s = bigOf(sig.subarray(32, 64));
+  if (!P || r >= SECP.P || s >= SECP.N) return false;
+  const e = modN(bigOf(await taggedHash('BIP0340/challenge', sig.subarray(0, 32), pub, msg)));
+  const negP = [P[0], SECP.P - P[1], 1n];
+  const R = toAffine(jAdd(jMul(s, G), jMul(e, negP)));
+  return !!R && !(R.y & 1n) && R.x === r;
+}
+
+/* ===================== NOSTR: BECH32 (npub, nsec) ===================== */
+const B32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+function b32Polymod(values) {
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >> i) & 1) chk ^= GEN[i];
+  }
+  return chk;
+}
+const b32Expand = (hrp) => [...hrp].map((c) => c.charCodeAt(0) >> 5).concat([0], [...hrp].map((c) => c.charCodeAt(0) & 31));
+function convertBits(data, from, to, pad) {
+  let acc = 0, bits = 0;
+  const out = [], max = (1 << to) - 1;
+  for (const v of data) {
+    acc = (acc << from) | v; bits += from;
+    while (bits >= to) { bits -= to; out.push((acc >> bits) & max); }
+  }
+  if (pad && bits) out.push((acc << (to - bits)) & max);
+  else if (!pad && (bits >= from || ((acc << (to - bits)) & max))) throw new Error('bad padding');
+  return out;
+}
+function bech32Encode(hrp, bytes) {
+  const data = convertBits(bytes, 8, 5, true);
+  const pm = b32Polymod(b32Expand(hrp).concat(data, [0, 0, 0, 0, 0, 0])) ^ 1;
+  const chk = [0, 1, 2, 3, 4, 5].map((i) => (pm >> (5 * (5 - i))) & 31);
+  return hrp + '1' + data.concat(chk).map((v) => B32[v]).join('');
+}
+function bech32Decode(str) {
+  const s = str.toLowerCase(), pos = s.lastIndexOf('1');
+  if (pos < 1) throw new Error('not bech32');
+  const hrp = s.slice(0, pos), data = [...s.slice(pos + 1)].map((c) => B32.indexOf(c));
+  if (data.some((v) => v < 0) || data.length < 6) throw new Error('not bech32');
+  if (b32Polymod(b32Expand(hrp).concat(data)) !== 1) throw new Error('bad checksum');
+  return { hrp, bytes: Uint8Array.from(convertBits(data.slice(0, -6), 5, 8, false)) };
+}
+
+/* ===================== NOSTR: EVENTS AND RELAYS ===================== */
+async function nostrEventId(ev) {
+  return bytesToHex(await sha256(encoder.encode(JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]))));
+}
+async function nostrSignEvent(ev, secret) {
+  const e = Object.assign({}, ev, { pubkey: bytesToHex(schnorrPublicKey(secret)) });
+  e.id = await nostrEventId(e);
+  e.sig = bytesToHex(await schnorrSign(hexToBytes(e.id), secret));
+  return e;
+}
+async function nostrVerifyEvent(ev) {
+  try {
+    return ev.id === await nostrEventId(ev) && await schnorrVerify(hexToBytes(ev.sig), hexToBytes(ev.id), hexToBytes(ev.pubkey));
+  } catch (e) { return false; }
+}
+
+// App-private encryption: AES-GCM with a key derived from the Nostr secret key. Only this key can read it,
+// and other Nostr apps see opaque text. (NIP-44, the standard, needs ChaCha20, which WebCrypto lacks.)
+async function nostrAesKey(secret) {
+  const ikm = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(NS), info: encoder.encode('nostr app data') },
+    ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function nostrEncrypt(text, secret) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await nostrAesKey(secret), encoder.encode(text)));
+  return 'se1:' + toBase64Url(concatBytes(iv, ct));
+}
+async function nostrDecrypt(content, secret) {
+  if (!content.startsWith('se1:')) return content;
+  const b = fromBase64Url(content.slice(4));
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, await nostrAesKey(secret), b.subarray(12)));
+}
+
+// Talks to one relay: sends the messages, hands each reply to onMsg until it returns true, or times out.
+function relayTalk(url, messages, onMsg, timeoutMs) {
+  return new Promise((resolve) => {
+    let ws, done = false;
+    const finish = (result) => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch (e) { /* closed */ } resolve(result); };
+    const timer = setTimeout(() => finish({ url, error: 'timed out' }), timeoutMs || 7000);
+    try { ws = new WebSocket(url); } catch (e) { finish({ url, error: errText(e) }); return; }
+    ws.onopen = () => { for (const m of messages) ws.send(JSON.stringify(m)); };
+    ws.onerror = () => finish({ url, error: 'could not connect' });
+    ws.onclose = () => finish({ url, error: 'connection closed' });
+    ws.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch (err) { return; }
+      const r = onMsg(m);
+      if (r) finish(Object.assign({ url }, r));
+    };
+  });
+}
+
+const NOSTR_KIND = 30078;
+const NOSTR_KEY = NS + '-nostr-secret';
+const NOSTR_RELAYS_KEY = NS + '-nostr-relays';
+const NOSTR_DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+const nostrD = (key) => NS + '/' + key;
+let nostrLastCreated = 0;
+
+const nostr = {
+  secret: null,
+  encrypt: true,
+  relays() {
+    try { const r = JSON.parse(localStorage.getItem(NOSTR_RELAYS_KEY)); if (Array.isArray(r) && r.length) return r; } catch (e) { /* defaults */ }
+    return NOSTR_DEFAULT_RELAYS;
+  },
+  load() {
+    try { const h = localStorage.getItem(NOSTR_KEY); this.secret = h ? hexToBytes(h) : null; } catch (e) { this.secret = null; }
+  },
+  pubHex() { return bytesToHex(schnorrPublicKey(this.secret)); },
+  async publish(ev) {
+    const signed = await nostrSignEvent(ev, this.secret);
+    const results = await Promise.all(this.relays().map((url) => relayTalk(url, [['EVENT', signed]], (m) =>
+      m[0] === 'OK' && m[1] === signed.id ? (m[2] ? { ok: true } : { error: m[3] || 'refused' }) : null)));
+    const ok = results.filter((r) => r.ok).length;
+    if (!ok) throw new Error('no relay took it: ' + results.map((r) => new URL(r.url).host + ' ' + r.error).join('; '));
+    return ok + ' of ' + results.length + ' relays accepted it' + (ok < results.length ? ' (' + results.filter((r) => !r.ok).map((r) => new URL(r.url).host + ': ' + r.error).join('; ') + ')' : '');
+  },
+  async query(filter) {
+    const sub = 'se' + randomId();
+    const all = await Promise.all(this.relays().map((url) => {
+      const events = [];
+      return relayTalk(url, [['REQ', sub, filter]], (m) => {
+        if (m[0] === 'EVENT' && m[1] === sub) events.push(m[2]);
+        if (m[0] === 'EOSE' && m[1] === sub) return { events };
+        if (m[0] === 'CLOSED' && m[1] === sub) return { events, error: m[2] };
+        return null;
+      }).then((r) => ({ events: r.events || events, error: r.events ? null : r.error, url }));
+    }));
+    if (all.every((r) => r.error)) throw new Error('no relay answered: ' + all.map((r) => new URL(r.url).host + ' ' + r.error).join('; '));
+    // Newest event per d tag wins, and only ones with a valid signature from this key.
+    const newest = new Map();
+    for (const ev of all.flatMap((r) => r.events)) {
+      if (!ev || ev.pubkey !== filter.authors[0] || ev.kind !== NOSTR_KIND) continue;
+      const d = (ev.tags.find((t) => t[0] === 'd') || [])[1];
+      if (!d || !d.startsWith(NS + '/')) continue;
+      const prev = newest.get(d);
+      if (prev && (prev.created_at > ev.created_at || (prev.created_at === ev.created_at && prev.id <= ev.id))) continue;
+      if (!(await nostrVerifyEvent(ev))) continue;
+      newest.set(d, ev);
+    }
+    return newest;
+  },
+  nextCreated() {
+    nostrLastCreated = Math.max(Math.floor(Date.now() / 1000), nostrLastCreated + 1);
+    return nostrLastCreated;
+  },
+};
+
+/* ===================== GITHUB GIST ===================== */
+const GIST_DESC = 'storage-explorer data (from porta-pages Storage explorer)';
+const GIST_TOKEN_KEY = NS + '-github-token';
+const gist = {
+  id: null,
+  token() { try { return sessionStorage.getItem(GIST_TOKEN_KEY); } catch (e) { return null; } },
+  call(path, opts) {
+    const o = Object.assign({}, opts);
+    o.headers = Object.assign({ Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + this.token(), 'X-GitHub-Api-Version': '2022-11-28' }, o.headers);
+    if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers['Content-Type'] = 'application/json'; delete o.json; }
+    return httpJson('https://api.github.com' + path, o);
+  },
+  async find() {
+    if (this.id) return this.id;
+    for (let page = 1; page <= 10; page++) {
+      const list = await this.call('/gists?per_page=100&page=' + page);
+      const g = list.find((x) => x.description === GIST_DESC);
+      if (g) return (this.id = g.id);
+      if (list.length < 100) break;
+    }
+    return null;
+  },
+  async files() {
+    const id = await this.find();
+    if (!id) return {};
+    const g = await this.call('/gists/' + id);
+    const out = {};
+    for (const [name, f] of Object.entries(g.files)) {
+      out[name] = f.truncated ? await (await fetch(f.raw_url)).text() : f.content;
+    }
+    return out;
+  },
+};
+
+/* ===================== GOOGLE DRIVE ===================== */
+// Set this to the OAuth client ID of a Google Cloud "Web application" client whose authorized redirect URIs
+// include this page's URL. Visitors can also paste their own client ID into the card.
+const GOOGLE_CLIENT_ID = '';
+const GOOGLE_CLIENT_KEY = NS + '-google-client-id';
+const GOOGLE_TOKEN_KEY = NS + '-google-token';
+const GOOGLE_STATE_KEY = NS + '-google-state';
+const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const redirectUri = () => location.origin + location.pathname;
+
+function driveMultipart(meta, text, boundary) {
+  return '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) +
+    '\r\n--' + boundary + '\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n' + text + '\r\n--' + boundary + '--';
+}
+const driveQuote = (s) => "'" + s.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+
+const drive = {
+  clientId() { try { return localStorage.getItem(GOOGLE_CLIENT_KEY) || GOOGLE_CLIENT_ID; } catch (e) { return GOOGLE_CLIENT_ID; } },
+  token() {
+    try {
+      const t = JSON.parse(sessionStorage.getItem(GOOGLE_TOKEN_KEY));
+      return t && t.expiresAt > Date.now() + 30000 ? t : null;
+    } catch (e) { return null; }
+  },
+  authUrl(state) {
+    return 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: this.clientId(), redirect_uri: redirectUri(), response_type: 'token', scope: GOOGLE_SCOPE,
+      include_granted_scopes: 'true', state,
+    });
+  },
+  call(url, opts) {
+    const o = Object.assign({}, opts);
+    o.headers = Object.assign({ Authorization: 'Bearer ' + this.token().accessToken }, o.headers);
+    return httpJson(url, o);
+  },
+  async findId(key) {
+    const q = 'name = ' + driveQuote(key) + ' and trashed = false';
+    const r = await this.call(DRIVE + '?' + new URLSearchParams({ spaces: 'appDataFolder', q, fields: 'files(id)', pageSize: '1' }));
+    return r.files.length ? r.files[0].id : null;
+  },
+};
+
+// The OAuth popup comes back to this same page with the token in the fragment. Hand it to the tab that
+// asked (over BroadcastChannel, since Google's pages cut window.opener), then close.
+function takeGoogleRedirect() {
+  if (!/^#.*access_token=/.test(location.hash) && !/^#.*error=/.test(location.hash)) return false;
+  const p = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(history.state, '', location.pathname + location.search);
+  let expected = null;
+  try { expected = localStorage.getItem(GOOGLE_STATE_KEY); localStorage.removeItem(GOOGLE_STATE_KEY); } catch (e) { /* no storage */ }
+  const msg = { googleAuth: true };
+  if (!expected || p.get('state') !== expected) msg.error = 'the sign-in reply didn\'t match a request from this page';
+  else if (p.get('error')) msg.error = p.get('error');
+  else msg.token = { accessToken: p.get('access_token'), expiresAt: Date.now() + Number(p.get('expires_in') || 3600) * 1000, scope: p.get('scope') || '' };
+  if (window.name === NS + '-google' && channel) {
+    channel.postMessage(msg);
+    document.body.textContent = 'Signed in. You can close this window.';
+    setTimeout(() => window.close(), 300);
+    return true;
+  }
+  // No popup (it was blocked, so the whole tab went to Google): keep the token here.
+  if (msg.token) try { sessionStorage.setItem(GOOGLE_TOKEN_KEY, JSON.stringify(msg.token)); } catch (e) { /* oh well */ }
+  pendingGoogleMessage = msg;
+  return false;
+}
+let pendingGoogleMessage = null;
+
+/* ===================== REMOTE STORES ===================== */
+const REMOTE = [
+  {
+    id: 'nostr', name: 'Nostr relays', short: 'Nostr', remote: true,
+    summary: 'Public relays that store signed events for anyone. No account and no sign-up: the page makes a key pair, and that key is your identity. Settings stored this way (NIP-78) follow the key to any device or app that has it.',
+    facts: {
+      API: 'WebSocket messages to each relay (NIP-01). Every write is an event signed with your key.',
+      Holds: 'Text (event content). This page stores one replaceable event (kind 30078) per key.',
+      Capacity: 'Set by each relay. Many cap an event somewhere between tens and hundreds of KB.',
+      Lifetime: 'As long as the relays keep it. Free relays can delete old data or go away, so the page writes to several.',
+      Privacy: 'Events are public. With "Encrypt" on (the default), the content is AES-GCM encrypted with a key derived from your Nostr key, so only you can read it, but anyone can see that you stored something and when.',
+      Setup: 'None. Lose the secret key and the data is gone: there\'s no account to recover.',
+    },
+    async probe() {
+      if (typeof WebSocket === 'undefined') return 'this browser has no WebSocket';
+      nostr.load();
+      return nostr.secret ? null : 'Make a key (or paste one you have) to start.';
+    },
+    setup(onChange) {
+      const out = el('div', { class: 'small' });
+      const relaysIn = el('input', { type: 'text', 'aria-label': 'Relays', value: nostr.relays().join(' ') });
+      const enc = el('input', { type: 'checkbox', checked: true });
+      enc.addEventListener('change', () => { nostr.encrypt = enc.checked; });
+      const importIn = el('input', { type: 'text', placeholder: 'nsec1… or 64 hex characters', autocomplete: 'off', 'aria-label': 'Secret key to import' });
+      const show = () => {
+        nostr.load();
+        out.textContent = nostr.secret ? 'Your public key: ' + bech32Encode('npub', schnorrPublicKey(nostr.secret)) : 'No key yet.';
+      };
+      const save = (bytes) => { localStorage.setItem(NOSTR_KEY, bytesToHex(bytes)); show(); onChange(); };
+      const p = panel(
+        el('div', { class: 'row' },
+          el('button', { type: 'button', text: 'Make a new key', onclick: () => {
+            if (nostr.secret && !confirm('Replace the current key? Data stored under it stays on the relays, but you can only reach it with the old key.')) return;
+            let k;
+            do { k = crypto.getRandomValues(new Uint8Array(32)); } while (bigOf(k) === 0n || bigOf(k) >= SECP.N);
+            save(k);
+          } }),
+          el('button', { type: 'button', text: 'Show secret key', onclick: () => {
+            if (!nostr.secret) return;
+            out.textContent = 'Secret key (anyone with it can write as you and read your encrypted data): ' + bech32Encode('nsec', nostr.secret);
+          } }),
+          el('button', { type: 'button', class: 'danger', text: 'Forget key', onclick: () => {
+            if (!confirm('Forget the key on this device? Without it, nothing stored under it can be changed or decrypted.')) return;
+            localStorage.removeItem(NOSTR_KEY); show(); onChange();
+          } })),
+        el('div', { class: 'row' },
+          el('label', { class: 'grow' }, 'Use a key you already have', importIn),
+          el('button', { type: 'button', text: 'Use this key', onclick: () => {
+            try {
+              const v = importIn.value.trim();
+              let b;
+              if (v.startsWith('nsec1')) { const d = bech32Decode(v); if (d.hrp !== 'nsec') throw new Error('not an nsec'); b = d.bytes; } else b = hexToBytes(v);
+              if (b.length !== 32) throw new Error('a secret key is 32 bytes');
+              schnorrPublicKey(b);
+              importIn.value = '';
+              save(b);
+            } catch (e) { out.textContent = 'That key didn\'t work: ' + errText(e); }
+          } })),
+        el('div', { class: 'row' },
+          el('label', { class: 'grow' }, 'Relays (space-separated)', relaysIn),
+          el('button', { type: 'button', text: 'Save relays', onclick: () => {
+            const list = relaysIn.value.split(/\s+/).filter((u) => /^wss:\/\/[^\s]+$/.test(u));
+            localStorage.setItem(NOSTR_RELAYS_KEY, JSON.stringify(list.length ? list : NOSTR_DEFAULT_RELAYS));
+            relaysIn.value = nostr.relays().join(' ');
+            out.textContent = 'Using ' + nostr.relays().length + ' relays.';
+          } })),
+        el('label', { class: 'row', style: 'flex-direction: row; gap: 0.5rem' }, enc, 'Encrypt values (only this key can read them)'),
+        out);
+      try { show(); } catch (e) { /* no storage */ }
+      return p;
+    },
+    async set(k, v) {
+      const content = nostr.encrypt ? await nostrEncrypt(v, nostr.secret) : v;
+      return nostr.publish({ kind: NOSTR_KIND, created_at: nostr.nextCreated(), tags: [['d', nostrD(k)]], content });
+    },
+    async get(k) {
+      const m = await nostr.query({ kinds: [NOSTR_KIND], authors: [nostr.pubHex()], '#d': [nostrD(k)] });
+      const ev = m.get(nostrD(k));
+      return ev && ev.content ? nostrDecrypt(ev.content, nostr.secret) : undefined;
+    },
+    async del(k) {
+      // Replace it with an empty event (relays keep only the newest), and also ask relays to delete it (NIP-09).
+      const pub = nostr.pubHex();
+      await nostr.publish({ kind: NOSTR_KIND, created_at: nostr.nextCreated(), tags: [['d', nostrD(k)]], content: '' });
+      await nostr.publish({ kind: 5, created_at: nostr.nextCreated(), tags: [['a', NOSTR_KIND + ':' + pub + ':' + nostrD(k)]], content: 'deleted' }).catch(() => {});
+    },
+    async list() {
+      const m = await nostr.query({ kinds: [NOSTR_KIND], authors: [nostr.pubHex()], limit: 500 });
+      const out = [];
+      for (const [d, ev] of m) {
+        if (!ev.content) continue;
+        let value;
+        try { value = await nostrDecrypt(ev.content, nostr.secret); } catch (e) { value = '(can\'t decrypt: ' + errText(e) + ')'; }
+        out.push({ key: d.slice(NS.length + 1), value, meta: (ev.content.startsWith('se1:') ? 'encrypted, ' : 'public, ') + 'signed ' + new Date(ev.created_at * 1000).toLocaleString() });
+      }
+      return out;
+    },
+    async clear() { for (const r of await this.list()) await this.del(r.key); },
+  },
+  {
+    id: 'gist', name: 'GitHub Gist', short: 'Gist', remote: true,
+    summary: 'Files in a secret gist on your GitHub account. You paste a personal access token, so there\'s nothing for the site to register. The data sits where you can see it, edit it on github.com, and get its history.',
+    facts: {
+      API: 'GitHub REST API over fetch (api.github.com allows calls from any page)',
+      Holds: 'Text files. This page keeps one gist, and each key is a file in it.',
+      Capacity: 'Files over 1 MB come back truncated from the API (this page then fetches the raw file). Gists are meant for small things.',
+      Lifetime: 'Until you delete the gist. Every change is a revision you can look back at.',
+      Privacy: 'A "secret" gist is unlisted, not private: anyone with its URL can read it.',
+      Setup: 'Make a classic token with only the "gist" scope at github.com/settings/tokens and paste it. It stays in this tab (sessionStorage) and is sent only to api.github.com. Pasting tokens into web pages is a habit worth being careful with: use a short expiry, and revoke it when you\'re done.',
+    },
+    async probe() {
+      return gist.token() ? null : 'Paste a GitHub token to start.';
+    },
+    setup(onChange) {
+      const out = el('div', { class: 'small' });
+      const tokenIn = el('input', { type: 'password', autocomplete: 'off', placeholder: 'ghp_…', 'aria-label': 'GitHub token' });
+      const p = panel(
+        el('div', { class: 'row' },
+          el('label', { class: 'grow' }, 'GitHub personal access token (classic, "gist" scope)', tokenIn),
+          el('button', { type: 'button', text: 'Connect', onclick: async () => {
+            const t = tokenIn.value.trim();
+            if (!t) return;
+            try {
+              const res = await fetch('https://api.github.com/user', { headers: { Authorization: 'Bearer ' + t, Accept: 'application/vnd.github+json' } });
+              if (!res.ok) throw new Error('GitHub said ' + res.status + (res.status === 401 ? ' (bad or expired token)' : ''));
+              const user = await res.json();
+              const scopes = res.headers.get('x-oauth-scopes');
+              sessionStorage.setItem(GIST_TOKEN_KEY, t);
+              tokenIn.value = '';
+              gist.id = null;
+              out.textContent = 'Connected as ' + user.login + '.' + (scopes != null && !/\bgist\b/.test(scopes) ? ' This token doesn\'t have the "gist" scope, so writes will fail.' : '');
+              onChange();
+            } catch (e) { out.textContent = 'Couldn\'t connect: ' + errText(e); }
+          } }),
+          el('button', { type: 'button', text: 'Disconnect', onclick: () => {
+            sessionStorage.removeItem(GIST_TOKEN_KEY); gist.id = null;
+            out.textContent = 'Forgot the token in this tab. Revoke it on GitHub if you\'re done with it.';
+            onChange();
+          } })),
+        el('div', { class: 'small' }, el('a', { href: 'https://github.com/settings/tokens/new?scopes=gist&description=Storage%20explorer', target: '_blank', rel: 'noopener', text: 'Make a token with the gist scope' }),
+          ' (opens GitHub). Fine-grained tokens may not cover gists yet.'),
+        out);
+      return p;
+    },
+    async set(k, v) {
+      if (/[/\\]/.test(k)) throw new Error('gist file names can\'t contain slashes');
+      if (!v.trim()) throw new Error('GitHub won\'t store an empty file');
+      const id = await gist.find();
+      if (id) await gist.call('/gists/' + id, { method: 'PATCH', json: { files: { [k]: { content: v } } } });
+      else gist.id = (await gist.call('/gists', { method: 'POST', json: { description: GIST_DESC, public: false, files: { [k]: { content: v } } } })).id;
+      return 'Gist: https://gist.github.com/' + gist.id;
+    },
+    async get(k) { const f = await gist.files(); return Object.prototype.hasOwnProperty.call(f, k) ? f[k] : undefined; },
+    async del(k) {
+      const id = await gist.find();
+      if (!id) return;
+      const files = await gist.files();
+      if (!Object.prototype.hasOwnProperty.call(files, k)) return;
+      // A gist can't be empty, so removing the last file removes the gist.
+      if (Object.keys(files).length === 1) { await gist.call('/gists/' + id, { method: 'DELETE' }); gist.id = null; }
+      else await gist.call('/gists/' + id, { method: 'PATCH', json: { files: { [k]: null } } });
+    },
+    async list() { return Object.entries(await gist.files()).map(([key, value]) => ({ key, value })); },
+    async clear() { const id = await gist.find(); if (id) await gist.call('/gists/' + id, { method: 'DELETE' }); gist.id = null; },
+  },
+  {
+    id: 'gdrive', name: 'Google Drive app data', short: 'Google Drive', remote: true,
+    summary: 'A hidden folder in the user\'s Google Drive that only this app can see (appDataFolder). It\'s how many Android apps back up settings. The user signs in with Google, and the data follows them to any device.',
+    facts: {
+      API: 'Google sign-in (OAuth 2.0 in a popup), then the Drive REST API over fetch',
+      Holds: 'Files. This page stores each key as a small text file.',
+      Capacity: 'Counts against the user\'s Drive storage (15 GB free, shared with Gmail and Photos)',
+      Lifetime: 'Until the app deletes it, or the user removes the app\'s data under Drive settings, Manage apps.',
+      Privacy: 'Only this app\'s client ID can read the folder. The user can\'t browse it in Drive, only see its size and delete it.',
+      Setup: 'The site needs a free OAuth client ID from Google Cloud with this page\'s URL as a redirect URI, so it can\'t work from a file on disk. Until the app is verified, Google shows users an "unverified app" warning. The sign-in lasts an hour, then the page asks again.',
+    },
+    async probe() {
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return 'Google sign-in needs the page to be on https (or localhost), so it can\'t work from a file on disk.';
+      if (!drive.clientId()) return 'This copy of the page has no Google client ID yet. Paste one below.';
+      return drive.token() ? null : 'Sign in with Google to start.';
+    },
+    setup(onChange) {
+      const out = el('div', { class: 'small' });
+      const idIn = el('input', { type: 'text', autocomplete: 'off', placeholder: '…apps.googleusercontent.com', 'aria-label': 'Google OAuth client ID', value: (() => { try { return localStorage.getItem(GOOGLE_CLIENT_KEY) || ''; } catch (e) { return ''; } })() });
+      const signIn = () => {
+        const state = randomId() + randomId();
+        localStorage.setItem(GOOGLE_STATE_KEY, state);
+        const w = window.open(drive.authUrl(state), NS + '-google', 'width=500,height=650');
+        if (!w) location.href = drive.authUrl(state);
+        else out.textContent = 'Waiting for Google sign-in in the popup…';
+      };
+      if (channel) channel.addEventListener('message', (e) => {
+        const m = e.data || {};
+        if (!m.googleAuth) return;
+        if (m.token) { sessionStorage.setItem(GOOGLE_TOKEN_KEY, JSON.stringify(m.token)); out.textContent = 'Signed in. The token lasts an hour.'; }
+        else out.textContent = 'Sign-in failed: ' + m.error;
+        onChange();
+      });
+      if (pendingGoogleMessage) out.textContent = pendingGoogleMessage.token ? 'Signed in. The token lasts an hour.' : 'Sign-in failed: ' + pendingGoogleMessage.error;
+      return panel(
+        el('div', { class: 'row' },
+          el('button', { type: 'button', text: 'Sign in with Google', onclick: () => {
+            if (!drive.clientId()) { out.textContent = 'Paste a client ID first.'; return; }
+            signIn();
+          } }),
+          el('button', { type: 'button', text: 'Sign out', onclick: async () => {
+            const t = drive.token();
+            sessionStorage.removeItem(GOOGLE_TOKEN_KEY);
+            if (t) await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t.accessToken), { method: 'POST' }).catch(() => {});
+            out.textContent = 'Signed out and revoked the token.';
+            onChange();
+          } })),
+        el('details', {}, el('summary', {}, 'Use your own Google client ID'),
+          el('p', { class: 'small', text: 'In Google Cloud console: create a project, enable the Google Drive API, set up the OAuth consent screen with the drive.appdata scope, then create an OAuth client ID of type "Web application" with this redirect URI:' }),
+          el('p', { class: 'small mono', text: redirectUri() }),
+          el('div', { class: 'row' },
+            el('label', { class: 'grow' }, 'Client ID', idIn),
+            el('button', { type: 'button', text: 'Save', onclick: () => {
+              const v = idIn.value.trim();
+              if (v) localStorage.setItem(GOOGLE_CLIENT_KEY, v); else localStorage.removeItem(GOOGLE_CLIENT_KEY);
+              out.textContent = v ? 'Saved your client ID on this device.' : 'Using this page\'s built-in client ID' + (GOOGLE_CLIENT_ID ? '.' : ' (there isn\'t one).');
+              onChange();
+            } }))),
+        out);
+    },
+    async set(k, v) {
+      const id = await drive.findId(k);
+      if (id) {
+        await drive.call(DRIVE_UPLOAD + '/' + id + '?uploadType=media', { method: 'PATCH', headers: { 'Content-Type': 'text/plain; charset=UTF-8' }, body: v });
+      } else {
+        const b = 'se' + randomId() + randomId();
+        await drive.call(DRIVE_UPLOAD + '?uploadType=multipart', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body: driveMultipart({ name: k, parents: ['appDataFolder'] }, v, b) });
+      }
+    },
+    async get(k) {
+      const id = await drive.findId(k);
+      return id ? drive.call(DRIVE + '/' + id + '?alt=media') : undefined;
+    },
+    async del(k) { const id = await drive.findId(k); if (id) await drive.call(DRIVE + '/' + id, { method: 'DELETE' }); },
+    async list() {
+      const r = await drive.call(DRIVE + '?' + new URLSearchParams({ spaces: 'appDataFolder', fields: 'files(id,name,modifiedTime)', pageSize: '200' }));
+      return Promise.all(r.files.map(async (f) => ({ key: f.name, value: String(await drive.call(DRIVE + '/' + f.id + '?alt=media')), meta: 'modified ' + new Date(f.modifiedTime).toLocaleString() })));
+    },
+    async clear() { for (const r of (await drive.call(DRIVE + '?' + new URLSearchParams({ spaces: 'appDataFolder', fields: 'files(id)', pageSize: '200' }))).files) await drive.call(DRIVE + '/' + r.id, { method: 'DELETE' }); },
+  },
+];
+for (const s of REMOTE) s.sizeOf = (k, v) => utf8Bytes(v);
+
+const storeById = Object.fromEntries(STORES.concat(REMOTE).map((s) => [s.id, s]));
 const availability = {};
 function probeAll() {
   return Promise.all(STORES.map(async (s) => { availability[s.id] = await s.probe(); }));
@@ -834,10 +1472,10 @@ function buildStoreCard(store) {
     if (!k) throw new Error('enter a key');
     const v = await readValue();
     const t0 = performance.now();
-    await store.set(k, v, cookieOpts());
+    const note = await store.set(k, v, cookieOpts());
     const ms = performance.now() - t0;
     announce(store.id, 'set', k);
-    logTo(log, 'set ' + k + ' = ' + valueText(v) + '  (' + ms.toFixed(1) + ' ms)', 'ok');
+    logTo(log, 'set ' + k + ' = ' + valueText(v) + '  (' + ms.toFixed(1) + ' ms)' + (typeof note === 'string' ? '. ' + note : ''), 'ok');
     await refresh();
   });
   const getBtn = btn('Get', async () => {
@@ -893,21 +1531,21 @@ function buildStoreCard(store) {
     store.cookieOptions ? el('div', { class: 'row' }, el('label', {}, 'Expires', maxAgeSel), el('label', {}, 'SameSite', sameSiteSel)) : null,
     el('div', { class: 'row' }, setBtn, getBtn, delBtn, clearBtn),
     el('details', { open: true }, el('summary', {}, 'Stored entries: ', count, sizeTotal), table),
-    el('div', { class: 'row' }, fillBtn, el('label', { style: 'flex-direction: row; align-items: center; gap: 0.375rem' }, 'stop at', fillMax, 'MB'), timeBtn),
+    store.remote ? null : el('div', { class: 'row' }, fillBtn, el('label', { style: 'flex-direction: row; align-items: center; gap: 0.375rem' }, 'stop at', fillMax, 'MB'), timeBtn),
     log);
 
   const facts = el('dl', { class: 'facts' }, Object.entries(store.facts).map(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
   const card = el('section', { class: 'card', id: 'card-' + store.id },
     el('header', {}, el('h2', { text: store.name }), badge),
     el('p', { class: 'summary', text: store.summary }),
-    facts, reasonBox, body);
+    facts, store.setup ? store.setup(() => reprobe(store)) : null, reasonBox, body);
 
   cards[store.id] = {
     card, refresh, log,
     setAvailability(reason) {
       if (reason) {
-        badge.textContent = 'Not available here'; badge.className = 'badge off';
-        reasonBox.textContent = 'Not available on this page: ' + reason + '.';
+        badge.textContent = store.remote ? 'Not connected' : 'Not available here'; badge.className = 'badge ' + (store.remote ? 'warn' : 'off');
+        reasonBox.textContent = store.remote ? reason : 'Not available on this page: ' + reason + '.';
         reasonBox.classList.remove('hidden');
         body.classList.add('hidden');
       } else if (store.blobIssue) {
@@ -916,7 +1554,7 @@ function buildStoreCard(store) {
         reasonBox.classList.remove('hidden');
         body.classList.remove('hidden');
       } else {
-        badge.textContent = 'Works here'; badge.className = 'badge ok';
+        badge.textContent = store.remote ? 'Connected' : 'Works here'; badge.className = 'badge ok';
         reasonBox.classList.add('hidden');
         body.classList.remove('hidden');
       }
@@ -924,6 +1562,12 @@ function buildStoreCard(store) {
     setBusy(b) { for (const c of controls) c.disabled = b; },
   };
   return card;
+}
+
+async function reprobe(store) {
+  availability[store.id] = await store.probe();
+  cards[store.id].setAvailability(availability[store.id]);
+  if (!availability[store.id]) await cards[store.id].refresh();
 }
 
 /* ===================== EXPERIMENTS ===================== */
@@ -1424,6 +2068,36 @@ async function selfTest() {
   window.name = nameBefore;
   history.replaceState(stateBefore, '');
 
+  // Remote helpers, offline: signatures, key encoding, encryption and request bodies.
+  const sk3 = bytesOf32(3n), zero32 = new Uint8Array(32);
+  eq('BIP-340 public key (test vector 0)', bytesToHex(schnorrPublicKey(sk3)).toUpperCase(), 'F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9');
+  const sig0 = await schnorrSign(zero32, sk3, zero32);
+  eq('BIP-340 signature (test vector 0)', bytesToHex(sig0).toUpperCase(),
+    'E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA821525F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0');
+  check('BIP-340 signature verifies', await schnorrVerify(sig0, zero32, schnorrPublicKey(sk3)));
+  check('BIP-340 rejects a changed message', !(await schnorrVerify(sig0, new Uint8Array(32).fill(1), schnorrPublicKey(sk3))));
+  eq('NIP-19 npub decodes', bytesToHex(bech32Decode('npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg').bytes), '7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e');
+  eq('NIP-19 npub encodes', bech32Encode('npub', hexToBytes('7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e')), 'npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg');
+  let badChecksum = false;
+  try { bech32Decode('npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptq'); } catch (e) { badChecksum = true; }
+  check('bech32 rejects a typo', badChecksum);
+  const testKey = crypto.getRandomValues(new Uint8Array(32));
+  const ev = await nostrSignEvent({ kind: NOSTR_KIND, created_at: 1700000000, tags: [['d', nostrD('k')]], content: 'hi "there"\n' }, testKey);
+  check('Nostr event verifies', await nostrVerifyEvent(ev));
+  check('Nostr event with changed content fails', !(await nostrVerifyEvent(Object.assign({}, ev, { content: 'changed' }))));
+  const sealed = await nostrEncrypt('secret é😀', testKey);
+  check('Nostr content is encrypted', sealed.startsWith('se1:') && !sealed.includes('secret'));
+  eq('Nostr content decrypts', await nostrDecrypt(sealed, testKey), 'secret é😀');
+  eq('Nostr plain content passes through', await nostrDecrypt('plain', testKey), 'plain');
+  const body = driveMultipart({ name: 'k' }, 'v', 'B');
+  check('Drive multipart body has both parts', body.startsWith('--B\r\n') && body.includes('{"name":"k"}') && body.endsWith('\r\nv\r\n--B--'));
+  eq('Drive query quotes names', driveQuote("it's\\"), "'it\\'s\\\\'");
+  for (const r of REMOTE) {
+    check('card for ' + r.short + ' is on the page', !!$('card-' + r.id));
+    // pages.spec.js fails on any network request, so a fresh page must not connect by itself.
+    check(r.short + ' is either connected or says how to connect', availability[r.id] === null || (typeof availability[r.id] === 'string' && availability[r.id].length > 0));
+  }
+
   // The page itself.
   for (const s of STORES) check('card for ' + s.short + ' is on the page', !!$('card-' + s.id));
   eq('survival table has a row per target', $('survival-table').tBodies[0].rows.length, SURVIVAL.length);
@@ -1446,27 +2120,34 @@ function runTestsIfRequested() {
 }
 
 /* ===================== BOOT ===================== */
-const container = $('store-cards');
-for (const s of STORES) container.append(buildStoreCard(s));
-$('estimate-btn').onclick = updateEstimate;
-$('persist-btn').onclick = askPersist;
-$('stamp-btn').onclick = () => stampAll(false);
-$('unstamp-btn').onclick = () => stampAll(true);
-setupTabs();
-setupUrl();
-setupTabScoped();
-setupPasskey();
+let ready = Promise.resolve();
+function boot() {
+  const container = $('store-cards');
+  for (const s of STORES) container.append(buildStoreCard(s));
+  for (const s of REMOTE) $('remote-cards').append(buildStoreCard(s));
+  $('estimate-btn').onclick = updateEstimate;
+  $('persist-btn').onclick = askPersist;
+  $('stamp-btn').onclick = () => stampAll(false);
+  $('unstamp-btn').onclick = () => stampAll(true);
+  setupTabs();
+  setupUrl();
+  setupTabScoped();
+  setupPasskey();
 
-const ready = probeAll().then(async () => {
-  for (const s of STORES) {
-    cards[s.id].setAvailability(availability[s.id]);
-    if (!availability[s.id]) await cards[s.id].refresh();
-  }
-  setupFiles();
-  await Promise.all([updateEstimate(), renderSurvival()]);
-});
-runTestsIfRequested();
-window.addEventListener('hashchange', runTestsIfRequested);
+  ready = probeAll().then(async () => {
+    for (const s of STORES) {
+      cards[s.id].setAvailability(availability[s.id]);
+      if (!availability[s.id]) await cards[s.id].refresh();
+    }
+    setupFiles();
+    for (const s of REMOTE) await reprobe(s).catch((e) => logTo(cards[s.id].log, errText(e), 'err'));
+    await Promise.all([updateEstimate(), renderSurvival()]);
+  });
+  runTestsIfRequested();
+  window.addEventListener('hashchange', runTestsIfRequested);
+}
+// A Google sign-in popup only hands its token back to the tab that opened it, then closes.
+if (!takeGoogleRedirect()) boot();
 </script>
 </body>
 </html>
