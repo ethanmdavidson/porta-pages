@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<!--
+  Mesh tic-tac-toe
+
+  Team tic-tac-toe for any number of people, played over a full mesh of
+  peer-to-peer WebRTC connections. The game is simple on purpose: it is a
+  way to watch room-name matchmaking and a browser mesh work, so the page
+  shows the machinery as it runs.
+
+  How to use it:
+    1. Type a room name and press Join. Anyone who joins the same room name,
+       from anywhere, ends up in the same game. The address bar gets a
+       #room=... link you can send to people.
+    2. Pick team X or team O, or just watch.
+    3. When it's your team's turn, tap a square to vote for it. You can
+       change your vote until the 10 seconds run out. Then the square with
+       the most votes gets your team's mark.
+  The panels below the board show what the network is doing: the room's
+  hash, the Nostr relays used to find other players, each peer's WebRTC
+  connection, the shape of the mesh, and a log of every message.
+
+  How players find each other (no server of our own):
+    - The room name is hashed with SHA-256. The hash is the only thing about
+      the room that leaves your browser in the clear.
+    - Your browser opens WebSockets to a few public Nostr relays and listens
+      for events tagged with that hash. It posts a "hello" event there, and
+      players already in the room answer it. Events use an ephemeral kind
+      (29420), so relays pass them on but don't store them.
+    - Each event's content is encrypted with AES-GCM, with a key made from
+      the room name, so the relays can't read the WebRTC offers and answers
+      (which contain IP addresses). Anyone who knows the room name can.
+    - Nostr requires every event to be signed (BIP-340 Schnorr signatures
+      on secp256k1). The page makes a throwaway key each time you join,
+      and does the signing itself, in a few dozen lines of BigInt code.
+    - Every pair of players then connects directly with WebRTC (a full
+      mesh: N players means N(N-1)/2 connections). Of each pair, the player
+      with the lower id sends the offer. Public STUN servers (Google and
+      Cloudflare) help find addresses behind home routers. There is no
+      TURN server, so a pair behind strict NATs (some mobile and corporate
+      networks) may fail to connect. The page shows those pairs as failed.
+    - Once connected, the relays aren't used for the game. Votes and moves
+      go straight between players.
+
+  Game rules, without a server to decide:
+    - The referee is the player with the lowest peer id among those you're
+      connected to. Everyone can work this out alone, and when the referee
+      leaves, the next lowest takes over at once. The referee only keeps
+      time: when the 10 seconds are up it counts the votes it has, and
+      announces the move. Every vote goes to every player, so each player
+      checks the referee's count against its own and the log says when
+      they differ.
+    - Most votes wins. A tie, or no votes at all (even with nobody on the
+      team), is settled by a pick that every player can repeat: the hash of
+      the room, the game, the move number and the square, lowest first.
+      So a team that doesn't vote still moves, and one person can play.
+    - Only votes from players on the team whose turn it is count, and only
+      for empty squares. Your last vote is the one that counts.
+    - Joining mid-game: when two players connect they swap their game state,
+      and the one that's behind takes the other's (later game, then more
+      moves, wins). A late joiner sees the board and the votes so far.
+    - Leaving: a player who leaves (or whose connection drops) is removed,
+      and their votes stop counting from the next count.
+    - X starts the first game, and the teams take turns starting after
+      that. When a game ends, the referee starts the next one after 8
+      seconds, or anyone can press New game.
+
+  Network access: WebSockets to the Nostr relays listed in RELAYS (also
+  allowed in the Content-Security-Policy's connect-src), only after you
+  press Join. WebRTC and its STUN requests aren't governed by the CSP.
+  The page doesn't load anything else, and saves nothing.
+
+  Limits: a player you can't connect to directly doesn't see your votes,
+  and vice versa (nothing is forwarded), so in a partial mesh the two
+  sides can disagree on who the referee is. A full mesh gets heavy past
+  about 10 to 20 players. Anyone who knows the room name can join and
+  read the signaling. Peers are trusted: a modified page could vote for
+  the other team or announce any move.
+
+  Open this file with #test at the end of the URL to run the built-in
+  self-test of the hashing, the Schnorr signatures, the Nostr events, the
+  encryption and the game rules, and show the results on the page. It
+  doesn't connect to anything.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src wss://relay.primal.net wss://relay.snort.social wss://relay.nostr.net wss://nostr-pub.wellorder.net wss://yabu.me; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mesh tic-tac-toe</title>
+<meta name="description" content="Team tic-tac-toe for any number of players, over a peer-to-peer WebRTC mesh found by room name through public Nostr relays. Shows the network machinery as it runs.">
+<style>
+  :root {
+    --paper: #f4f5f2; --panel: #ffffff; --ink: #1d2630; --ink-2: #4c5764; --rule: #d4d9d4;
+    --accent: #1f6a6a; --accent-ink: #ffffff; --ok: #1f6b43; --ok-bg: #e3f2e9; --bad: #9b2c2c; --bad-bg: #f8e3e3;
+    --warn: #8a5a00; --x: #2457a6; --o: #b03a2e; --x-bg: #e4ecf8; --o-bg: #f8e6e3;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --paper: #13181d; --panel: #1b2228; --ink: #e5e9ec; --ink-2: #b2bcc5; --rule: #2d363e;
+    --accent: #5fc0bd; --accent-ink: #0b1a1a; --ok: #6cc49a; --ok-bg: #1e3a2d; --bad: #e08a96; --bad-bg: #44262b;
+    --warn: #e6b450; --x: #8bb4f0; --o: #f09a8b; --x-bg: #1f2c40; --o-bg: #3d2520;
+  } }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    max-width: 72rem; margin: 0 auto;
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
+  }
+  h1 { margin: 0 0 0.25rem; font-size: 1.6rem; }
+  h2 { margin: 0 0 0.5rem; font-size: 1.1rem; }
+  p { margin: 0 0 0.75rem; }
+  .lede, .hint { color: var(--ink-2); }
+  .hint { font-size: 0.9375rem; }
+  .card { padding: 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .mono, code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.875em; }
+  .wrap { overflow-wrap: anywhere; }
+  button, input[type="text"] {
+    font: inherit; padding: 0.5rem 0.9rem; border-radius: 8px; border: 1px solid var(--rule);
+    background: var(--panel); color: var(--ink); min-height: 2.75rem;
+  }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: 0.55; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input[type="text"] { flex: 1 1 12rem; background: var(--paper); }
+  #join-card { max-width: 40rem; margin-top: 1.25rem; }
+  #game-view { display: grid; gap: 1rem; margin-top: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 60rem) { #game-view { grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr); align-items: start; } }
+  .col { display: grid; gap: 1rem; min-width: 0; }
+  .teams { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 0.75rem; }
+  .teams button[aria-pressed="true"] { border-width: 2px; font-weight: 700; }
+  .teams button.x[aria-pressed="true"] { border-color: var(--x); background: var(--x-bg); color: var(--x); }
+  .teams button.o[aria-pressed="true"] { border-color: var(--o); background: var(--o-bg); color: var(--o); }
+  .teams button.w[aria-pressed="true"] { border-color: var(--ink-2); }
+  #status { font-weight: 600; min-height: 1.5em; }
+  #status .x { color: var(--x); } #status .o { color: var(--o); }
+  #timer { height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; margin: 0.4rem 0 0.75rem; }
+  #timer > div { height: 100%; background: var(--accent); width: 0; transition: width 0.25s linear; }
+  #board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: min(100%, 20rem); margin: 0 auto; aspect-ratio: 1; }
+  #board button {
+    position: relative; padding: 0; min-height: 0; font: 700 clamp(2rem, 11vw, 3.5rem)/1 system-ui, sans-serif;
+    border-radius: 8px; background: var(--paper);
+  }
+  #board button.X { color: var(--x); } #board button.O { color: var(--o); }
+  #board button.win { background: var(--ok-bg); }
+  #board button.mine { outline: 3px solid var(--accent); outline-offset: -3px; }
+  #board button .votes { position: absolute; right: 6px; bottom: 4px; font: 600 0.8rem/1 ui-monospace, Menlo, Consolas, monospace; color: var(--ink-2); }
+  dl.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0 0 0.5rem; font-size: 0.9375rem; }
+  dl.facts dt { color: var(--ink-2); }
+  dl.facts dd { margin: 0; min-width: 0; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  th { color: var(--ink-2); font-weight: 600; }
+  td.note { white-space: normal; color: var(--ink-2); min-width: 10rem; }
+  .st { display: inline-block; padding: 0 0.4rem; border-radius: 4px; font-size: 0.8125rem; }
+  .st.good { background: var(--ok-bg); color: var(--ok); }
+  .st.bad { background: var(--bad-bg); color: var(--bad); }
+  .st.wait { color: var(--warn); }
+  .tx { color: var(--x); font-weight: 700; } .to { color: var(--o); font-weight: 700; }
+  #mesh-svg { display: block; width: min(100%, 22rem); height: auto; margin: 0 auto 0.5rem; }
+  #mesh-svg text { font: 11px ui-monospace, Menlo, Consolas, monospace; fill: var(--ink); }
+  #mesh-svg .edge-up { stroke: var(--ok); stroke-width: 2.5; }
+  #mesh-svg .edge-pending { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 4 4; }
+  #mesh-svg .edge-failed { stroke: var(--bad); stroke-width: 2; stroke-dasharray: 2 4; }
+  #mesh-svg circle { fill: var(--panel); stroke: var(--ink-2); stroke-width: 1.5; }
+  #mesh-svg circle.self { stroke: var(--accent); stroke-width: 3; }
+  #mesh-svg circle.X { fill: var(--x-bg); stroke: var(--x); } #mesh-svg circle.O { fill: var(--o-bg); stroke: var(--o); }
+  #log { list-style: none; margin: 0; padding: 0.5rem; max-height: 22rem; overflow: auto; background: var(--paper); border-radius: 8px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  #log li { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #log .t { color: var(--ink-2); }
+  #log .k { display: inline-block; width: 4.5em; font-weight: 600; }
+  #log .relay .k { color: var(--accent); } #log .rtc .k { color: var(--warn); }
+  #log .data .k { color: var(--x); } #log .game .k { color: var(--ok); } #log .err .k, #log .err { color: var(--bad); }
+  details.about { margin-top: 1.5rem; color: var(--ink-2); font-size: 0.9375rem; max-width: 46rem; }
+  details.about summary { cursor: pointer; color: var(--ink); }
+  details.about p { margin-top: 0.5rem; }
+  #test-report { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-height: 40vh; overflow: auto; padding: 10px 14px; border: 1px solid; border-radius: 8px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #test-report.pass { background: var(--ok-bg); color: var(--ok); }
+  #test-report.fail { background: var(--bad-bg); color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mesh tic-tac-toe</h1>
+  <p class="lede">Team tic-tac-toe for any number of players, found by room name and connected browser to browser. The game is the excuse; the panels show the peer-to-peer machinery underneath.</p>
+
+  <section id="join-card" class="card">
+    <h2>Join a room</h2>
+    <p class="hint">Everyone who types the same room name joins the same game. Pick something unusual, since anyone who guesses it can join too.</p>
+    <form id="join-form" class="row">
+      <input type="text" id="room-name" aria-label="Room name" placeholder="Room name" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" required>
+      <button type="submit" class="primary" id="join">Join</button>
+    </form>
+    <p class="hint" style="margin-top: 0.75rem;">Joining connects to public Nostr relays to find the other players, then to each player directly over WebRTC.</p>
+  </section>
+
+  <div id="game-view" hidden>
+    <div class="col">
+      <section class="card" aria-labelledby="game-h">
+        <h2 id="game-h">Room <span id="room-label" class="wrap"></span></h2>
+        <div class="teams" role="group" aria-label="Your team">
+          <button type="button" class="x" data-team="X" aria-pressed="false">Team X</button>
+          <button type="button" class="o" data-team="O" aria-pressed="false">Team O</button>
+          <button type="button" class="w" data-team="" aria-pressed="true">Watch</button>
+        </div>
+        <p id="status" role="status"></p>
+        <div id="timer" aria-hidden="true"><div></div></div>
+        <div id="board" role="grid" aria-label="Board"></div>
+        <p class="hint" id="role-hint" style="margin-top: 0.75rem;"></p>
+        <div class="row">
+          <button type="button" id="new-game">New game</button>
+          <button type="button" id="copy-link">Copy room link</button>
+          <button type="button" id="leave">Leave</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="room-h">
+        <h2 id="room-h">Matchmaking</h2>
+        <dl class="facts">
+          <dt>Room hash</dt><dd class="mono wrap" id="f-topic"></dd>
+          <dt>Event kind</dt><dd><span class="mono" id="f-kind"></span> (ephemeral: relays forward it, but don't store it)</dd>
+          <dt>Your peer id</dt><dd class="mono" id="f-self"></dd>
+          <dt>Your Nostr key</dt><dd class="mono wrap" id="f-pub"></dd>
+          <dt>Referee</dt><dd id="f-ref"></dd>
+        </dl>
+        <p class="hint">Relays see the room hash, your throwaway key, and when you post. The offers and answers inside are encrypted with a key made from the room name.</p>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" aria-labelledby="mesh-h">
+        <h2 id="mesh-h">Mesh</h2>
+        <svg id="mesh-svg" viewBox="0 0 300 300" role="img" aria-labelledby="mesh-summary"></svg>
+        <p id="mesh-summary"></p>
+        <p class="hint" id="mesh-failed"></p>
+      </section>
+
+      <section class="card" aria-labelledby="peers-h">
+        <h2 id="peers-h">Peers</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Peer</th><th>Team</th><th>Signaling</th><th>ICE</th><th>Channel</th><th>Route</th><th>RTT</th></tr></thead>
+          <tbody id="peers"></tbody>
+        </table></div>
+        <p class="hint" id="peers-empty" style="margin-top: 0.5rem;">No other players yet. Open this room in another browser or on another device, or send someone the link.</p>
+      </section>
+
+      <section class="card" aria-labelledby="relays-h">
+        <h2 id="relays-h">Signaling relays (Nostr)</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Relay</th><th>State</th><th>Sent</th><th>Received</th><th>Last message</th></tr></thead>
+          <tbody id="relays"></tbody>
+        </table></div>
+      </section>
+
+      <section class="card" aria-labelledby="log-h">
+        <div class="row" style="justify-content: space-between;">
+          <h2 id="log-h" style="margin: 0;">Message log</h2>
+          <label class="hint"><input type="checkbox" id="show-beats"> Show heartbeats</label>
+        </div>
+        <ol id="log" aria-live="off" style="margin-top: 0.5rem;"></ol>
+      </section>
+    </div>
+  </div>
+
+  <details class="about">
+    <summary>How it works, and its limits</summary>
+    <p>There's no game server. Your browser hashes the room name and asks a few public Nostr relays (open message boards that anyone can post to) to pass along any events tagged with that hash. It posts a "hello" there, the players already in the room answer, and each pair swaps a WebRTC offer and answer through the relays. After that, every pair of players is connected directly, and the relays are only used to find newcomers.</p>
+    <p>Every player connects to every other player, a "full mesh". It's simple and has no single point of failure, but the number of connections grows fast: 5 players need 10, and 20 players need 190.</p>
+    <p>Public STUN servers help players behind home routers find a public address. There's no TURN server to relay traffic, so a pair of players on strict networks, such as some mobile carriers and offices, may not be able to connect. The mesh panel shows those pairs as failed. In this game, a player you can't reach won't see your votes.</p>
+    <p>The player with the lowest peer id that you're connected to is the referee. It only keeps time and announces the move. Everyone sees every vote and checks the count. Ties and turns without votes are settled by a hash that every player can compute, so a team that doesn't vote still moves.</p>
+  </details>
+</main>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const utf8 = new TextEncoder();
+const utf8d = new TextDecoder();
+
+/* ===================== SETTINGS ===================== */
+// Public Nostr relays. They must also be in the CSP's connect-src above. Picked from Trystero's default list.
+const RELAYS = ['wss://relay.primal.net', 'wss://relay.snort.social', 'wss://relay.nostr.net', 'wss://nostr-pub.wellorder.net', 'wss://yabu.me'];
+const STUN = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
+const KIND = 29420;                 // Nostr ephemeral range is 20000-29999: relays forward these but don't store them
+const APP_TAG = 'porta-pages mesh tic-tac-toe v1';
+const VOTE_MS = 10000;
+const NEXT_GAME_MS = 8000;
+const CONNECT_TIMEOUT_MS = 25000;
+const HELLO_EVERY_MS = 30000;
+const FORGET_AFTER_MS = 75000;      // drop a peer we never connected to after this long without a hello
+const HEARTBEAT_MS = 4000;
+const SILENT_MS = 12000;            // drop a connected peer that sends nothing (not even a heartbeat) for this long
+
+/* ===================== BYTES AND HASHES ===================== */
+const toHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+function fromHex(h) { const o = new Uint8Array(h.length >> 1); for (let i = 0; i < o.length; i++) o[i] = parseInt(h.substr(i * 2, 2), 16); return o; }
+function concat(...parts) { const o = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of parts) { o.set(p, i); i += p.length; } return o; }
+async function sha256(data) { return new Uint8Array(await crypto.subtle.digest('SHA-256', typeof data === 'string' ? utf8.encode(data) : data)); }
+const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
+const bytesToBig = (b) => BigInt('0x' + (toHex(b) || '0'));
+const bigToBytes = (n) => fromHex(n.toString(16).padStart(64, '0'));
+function toB64(b) { let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); }
+function fromB64(s) { const t = atob(s); const o = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) o[i] = t.charCodeAt(i); return o; }
+// FNV-1a: a small, fast hash every peer computes the same way. Used to break ties, not for security.
+function fnv1a(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h; }
+
+/* ===================== SCHNORR SIGNATURES (BIP-340, secp256k1) ===================== */
+// Nostr relays only accept signed events. This is the textbook algorithm on BigInt, in Jacobian coordinates.
+// It isn't constant-time, which is fine for a throwaway key that signs room announcements.
+const Schnorr = (() => {
+  const P = 2n ** 256n - 2n ** 32n - 977n;
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const G = [0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n, 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n, 1n];
+  const INF = [0n, 1n, 0n];
+  const mod = (a, m = P) => { const r = a % m; return r < 0n ? r + m : r; };
+  function pow(b, e, m) { let r = 1n; b = mod(b, m); while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; }
+  const inv = (a, m = P) => pow(a, m - 2n, m);
+  function dbl([X, Y, Z]) {
+    if (Z === 0n || Y === 0n) return INF;
+    const A = X * X % P, B = Y * Y % P, C = B * B % P;
+    const D = mod(2n * (mod((X + B) ** 2n) - A - C)), E = 3n * A % P, F = E * E % P;
+    const X3 = mod(F - 2n * D);
+    return [X3, mod(E * (D - X3) - 8n * C), 2n * Y * Z % P];
+  }
+  function add(p, q) {
+    if (p[2] === 0n) return q;
+    if (q[2] === 0n) return p;
+    const [X1, Y1, Z1] = p, [X2, Y2, Z2] = q;
+    const Z1Z1 = Z1 * Z1 % P, Z2Z2 = Z2 * Z2 % P;
+    const U1 = X1 * Z2Z2 % P, U2 = X2 * Z1Z1 % P, S1 = Y1 * Z2 % P * Z2Z2 % P, S2 = Y2 * Z1 % P * Z1Z1 % P;
+    if (U1 === U2) return S1 === S2 ? dbl(p) : INF;
+    const H = mod(U2 - U1), R = mod(S2 - S1), H2 = H * H % P, H3 = H * H2 % P, U1H2 = U1 * H2 % P;
+    const X3 = mod(R * R - H3 - 2n * U1H2);
+    return [X3, mod(R * (U1H2 - X3) - S1 * H3), H * Z1 % P * Z2 % P];
+  }
+  function mul(k, p) { let r = INF; while (k > 0n) { if (k & 1n) r = add(r, p); p = dbl(p); k >>= 1n; } return r; }
+  function affine([X, Y, Z]) { if (Z === 0n) return null; const zi = inv(Z), zi2 = zi * zi % P; return [X * zi2 % P, Y * zi2 % P * zi % P]; }
+  function liftX(x) {
+    if (x >= P) return null;
+    const c = mod(x * x % P * x + 7n);
+    let y = pow(c, (P + 1n) / 4n, P);
+    if (y * y % P !== c) return null;
+    if (y & 1n) y = P - y;
+    return [x, y, 1n];
+  }
+  async function tagged(tag, ...parts) { const t = await sha256(tag); return sha256(concat(t, t, ...parts)); }
+  function secretKey() { return bigToBytes(bytesToBig(randomBytes(32)) % (N - 1n) + 1n); }
+  function publicKey(sk) { return bigToBytes(affine(mul(bytesToBig(sk), G))[0]); }
+  async function sign(msg, sk, aux = randomBytes(32)) {
+    const d0 = bytesToBig(sk);
+    if (d0 <= 0n || d0 >= N) throw new Error('bad secret key');
+    const Pa = affine(mul(d0, G));
+    const d = Pa[1] & 1n ? N - d0 : d0;
+    const px = bigToBytes(Pa[0]);
+    const t = bigToBytes(d ^ bytesToBig(await tagged('BIP0340/aux', aux)));
+    const k0 = mod(bytesToBig(await tagged('BIP0340/nonce', t, px, msg)), N);
+    if (k0 === 0n) throw new Error('bad nonce');
+    const R = affine(mul(k0, G));
+    const k = R[1] & 1n ? N - k0 : k0;
+    const rx = bigToBytes(R[0]);
+    const e = mod(bytesToBig(await tagged('BIP0340/challenge', rx, px, msg)), N);
+    return concat(rx, bigToBytes(mod(k + e * d, N)));
+  }
+  async function verify(sig, msg, pub) {
+    const Pt = liftX(bytesToBig(pub));
+    if (!Pt || sig.length !== 64) return false;
+    const r = bytesToBig(sig.subarray(0, 32)), s = bytesToBig(sig.subarray(32));
+    if (r >= P || s >= N) return false;
+    const e = mod(bytesToBig(await tagged('BIP0340/challenge', sig.subarray(0, 32), pub, msg)), N);
+    const R = affine(add(mul(s, G), mul(mod(N - e, N), Pt)));
+    return !!R && !(R[1] & 1n) && R[0] === r;
+  }
+  return { secretKey, publicKey, sign, verify };
+})();
+
+/* ===================== NOSTR EVENTS AND ROOM CRYPTO ===================== */
+// NIP-01: the id is the SHA-256 of [0, pubkey, created_at, kind, tags, content] as compact JSON.
+async function eventId(ev) { return toHex(await sha256(JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]))); }
+async function makeEvent(keys, kind, tags, content, createdAt = Math.floor(Date.now() / 1000), aux) {
+  const ev = { pubkey: keys.pub, created_at: createdAt, kind, tags, content };
+  ev.id = await eventId(ev);
+  ev.sig = toHex(await Schnorr.sign(fromHex(ev.id), keys.sk, aux));
+  return ev;
+}
+// The topic (what relays see) and the key (what keeps the content private) come from the room name by different paths.
+async function roomSecrets(name) {
+  const topic = toHex(await sha256(APP_TAG + ' topic:' + name));
+  const key = await crypto.subtle.importKey('raw', await sha256(APP_TAG + ' key:' + name), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return { topic, key };
+}
+const normalizeRoom = (s) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+async function seal(key, obj) {
+  const iv = randomBytes(12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, utf8.encode(JSON.stringify(obj))));
+  return toB64(concat(iv, ct));
+}
+async function unseal(key, text) {
+  try {
+    const b = fromB64(text);
+    return JSON.parse(utf8d.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, key, b.subarray(12))));
+  } catch { return null; }
+}
+
+/* ===================== GAME RULES (pure, so every peer computes the same thing) ===================== */
+const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+const other = (t) => (t === 'X' ? 'O' : 'X');
+const validCell = (c) => Number.isInteger(c) && c >= 0 && c < 9;
+function outcome(board) {
+  for (const line of LINES) {
+    const [a, b, c] = line;
+    if (board[a] && board[a] === board[b] && board[a] === board[c]) return { winner: board[a], line };
+  }
+  return board.every(Boolean) ? { winner: 'draw', line: null } : null;
+}
+const starterOf = (gameId) => (gameId % 2 === 0 ? 'X' : 'O');
+const turnOf = (gameId, round) => (round % 2 === 0 ? starterOf(gameId) : other(starterOf(gameId)));
+// votes: iterable of [peerId, { cell, team }]. seed: the same string on every peer for this move.
+function decideMove(board, votes, team, seed) {
+  const counts = new Map();
+  let used = 0;
+  for (const [, v] of votes) {
+    if (!v || v.team !== team || !validCell(v.cell) || board[v.cell]) continue;
+    counts.set(v.cell, (counts.get(v.cell) || 0) + 1);
+    used++;
+  }
+  let candidates, reason;
+  if (counts.size === 0) {
+    candidates = board.map((m, i) => (m ? -1 : i)).filter((i) => i >= 0);
+    reason = 'no votes';
+  } else {
+    const top = Math.max(...counts.values());
+    candidates = [...counts].filter(([, n]) => n === top).map(([c]) => c);
+    reason = candidates.length > 1 ? 'tie' : 'most votes';
+  }
+  candidates.sort((a, b) => fnv1a(seed + ':' + a) - fnv1a(seed + ':' + b) || a - b);
+  return { cell: candidates[0], reason, counts: Object.fromEntries(counts), votes: used, candidates };
+}
+// Which of two game states is further along: the later game, then the one with more moves.
+const compareGames = (a, b) => (a.id - b.id) || (a.round - b.round);
+const pickReferee = (ids) => ids.reduce((m, id) => (m === null || id < m ? id : m), null);
+// The mesh as this peer knows it. reports: Map peerId -> { links: [...], failed: [...] }, from each connected peer.
+function meshSummary(selfId, mine, reports, known) {
+  const nodes = new Set([selfId, ...known]);
+  const all = new Map(reports);
+  all.set(selfId, mine);
+  for (const [id, r] of all) { nodes.add(id); r.links.forEach((x) => nodes.add(x)); r.failed.forEach((x) => nodes.add(x)); }
+  const ids = [...nodes].sort();
+  const edges = [];
+  const has = (a, b, field) => (all.get(a)?.[field] || []).includes(b);
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const a = ids[i], b = ids[j];
+      const state = has(a, b, 'links') || has(b, a, 'links') ? 'up' : has(a, b, 'failed') || has(b, a, 'failed') ? 'failed' : 'pending';
+      edges.push({ a, b, state });
+    }
+  }
+  const n = ids.length;
+  return { ids, edges, expected: n * (n - 1) / 2, up: edges.filter((e) => e.state === 'up').length, failed: edges.filter((e) => e.state === 'failed') };
+}
+
+/* ===================== APP STATE ===================== */
+const S = {
+  room: null,          // { name, topic, key }
+  keys: null,          // { sk, pub } Nostr keypair, new for each join
+  selfId: null,
+  subId: null,
+  relays: [],
+  peers: new Map(),    // peerId -> peer record
+  seen: new Set(),     // Nostr event ids already handled (each event can arrive from several relays)
+  team: null,
+  game: null,
+  helloEvent: null,
+  timers: [],
+  joinedAt: 0,
+};
+function newGame(id) { return { id, board: Array(9).fill(''), round: 0, votes: new Map(), deadline: Date.now() + VOTE_MS, result: null, closed: -1, nextAt: 0 }; }
+const short = (id) => (id ? id.slice(0, 6) : '');
+const openPeers = () => [...S.peers.values()].filter((p) => p.chan === 'open');
+const referee = () => (S.selfId ? pickReferee([S.selfId, ...openPeers().map((p) => p.id)]) : null);
+
+/* ===================== LOG ===================== */
+const LOG_MAX = 400;
+function log(kind, text, beat = false) {
+  if (beat && !$('show-beats').checked) return;
+  const ul = $('log');
+  const li = document.createElement('li');
+  li.className = kind;
+  const t = ((Date.now() - S.joinedAt) / 1000).toFixed(1).padStart(6, ' ');
+  li.innerHTML = '<span class="t"></span> <span class="k"></span> <span class="m"></span>';
+  li.children[0].textContent = t;
+  li.children[1].textContent = kind;
+  li.children[2].textContent = text;
+  const stick = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 8;
+  ul.appendChild(li);
+  while (ul.children.length > LOG_MAX) ul.firstChild.remove();
+  if (stick) ul.scrollTop = ul.scrollHeight;
+}
+
+/* ===================== RELAYS (signaling) ===================== */
+class Relay {
+  constructor(url) { Object.assign(this, { url, ws: null, state: 'idle', sent: 0, recv: 0, note: '', retries: 0, timer: 0 }); }
+  connect() {
+    this.state = 'connecting';
+    let ws;
+    try { ws = new WebSocket(this.url); } catch (e) { this.state = 'error'; this.note = e.message; return; }
+    this.ws = ws;
+    ws.onopen = () => {
+      if (this.ws !== ws) return;
+      this.state = 'open'; this.retries = 0;
+      log('relay', `${this.host} connected; subscribing to the room hash`);
+      this.send(['REQ', S.subId, { kinds: [KIND], '#x': [S.room.topic], since: Math.floor(Date.now() / 1000) - 10 }]);
+      // A hello posted before this relay opened can still reach players who only share this relay. Same event, same id.
+      if (S.helloEvent && Date.now() - S.helloEvent.created_at * 1000 < 20000) this.send(['EVENT', S.helloEvent]);
+      else sayHello();
+      render();
+    };
+    ws.onmessage = (e) => this.receive(e.data);
+    ws.onerror = () => { if (this.ws === ws) this.note = 'connection error'; };
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.state = 'closed';
+      if (e.code !== 1000 && e.reason) this.note = e.reason;
+      if (S.room) {
+        const wait = Math.min(60, 5 * 2 ** this.retries++);
+        log('relay', `${this.host} closed${e.code ? ' (' + e.code + ')' : ''}; retrying in ${wait} s`);
+        this.timer = setTimeout(() => { if (S.room) this.connect(); }, wait * 1000);
+      }
+      render();
+    };
+  }
+  get host() { return this.url.replace(/^wss:\/\//, ''); }
+  send(msg) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify(msg));
+    if (msg[0] === 'EVENT') this.sent++;
+    return true;
+  }
+  receive(data) {
+    let msg;
+    try { msg = JSON.parse(data); } catch { return; }
+    if (!Array.isArray(msg)) return;
+    if (msg[0] === 'EVENT' && msg[1] === S.subId) { this.recv++; handleEvent(msg[2], this); }
+    else if (msg[0] === 'OK' && msg[2] === false) { this.note = 'rejected: ' + msg[3]; log('err', `${this.host} rejected an event: ${msg[3]}`); }
+    else if (msg[0] === 'NOTICE') { this.note = String(msg[1]); log('relay', `${this.host} notice: ${msg[1]}`); }
+    else if (msg[0] === 'CLOSED') { this.note = 'subscription closed: ' + msg[2]; log('err', `${this.host} closed the subscription: ${msg[2]}`); }
+    else if (msg[0] === 'EOSE') this.note = 'subscribed';
+    render();
+  }
+  close() { clearTimeout(this.timer); if (this.ws) { const ws = this.ws; this.ws = null; ws.close(1000); } this.state = 'closed'; }
+}
+
+async function publish(payload) {
+  if (!S.room) return;
+  const room = S.room;
+  payload = { ...payload, from: S.selfId, at: Date.now() };
+  const ev = await makeEvent(S.keys, KIND, [['x', room.topic]], await seal(room.key, payload));
+  if (S.room !== room) return null;
+  S.seen.add(ev.id);
+  const n = S.relays.filter((r) => r.send(['EVENT', ev])).length;
+  log('relay', `↑ ${payload.t}${payload.to ? ' to ' + short(payload.to) : ''} via ${n} of ${S.relays.length} relays${payload.sdp ? ' (' + payload.sdp.length + ' bytes of SDP)' : ''}`);
+  if (!n) log('err', 'no relay is connected, so that message went nowhere');
+  render();
+  return ev;
+}
+
+let lastHello = 0;
+async function sayHello(force) {
+  if (!force && Date.now() - lastHello < 3000) return;
+  lastHello = Date.now();
+  const ev = await publish({ t: 'hello' });
+  if (ev) S.helloEvent = ev;
+}
+
+async function handleEvent(ev, relay) {
+  if (!ev || typeof ev.id !== 'string' || S.seen.has(ev.id) || !S.room) return;
+  S.seen.add(ev.id);
+  if (S.seen.size > 5000) S.seen.clear();
+  if (ev.kind !== KIND || !Array.isArray(ev.tags) || !ev.tags.some((t) => t[0] === 'x' && t[1] === S.room.topic)) return;
+  const p = await unseal(S.room.key, ev.content);
+  if (!p) { log('err', `↓ an event from ${relay.host} with this room's hash didn't decrypt; ignored`); return; }
+  if (p.from === S.selfId || typeof p.from !== 'string' || Math.abs(Date.now() - p.at) > 120000) return;
+  if (p.to && p.to !== S.selfId) return;
+  log('relay', `↓ ${p.t}${p.to ? '' : ' (to everyone)'} from ${short(p.from)}, first via ${relay.host}`);
+  onSignal(p);
+}
+
+/* ===================== PEER CONNECTIONS (WebRTC) ===================== */
+function peerRecord(id) {
+  let peer = S.peers.get(id);
+  if (!peer) {
+    peer = { id, pc: null, dc: null, role: '', sig: 'found', ice: '—', chan: '—', route: '', rtt: null, team: null, links: [], failedLinks: [], failed: false, failReason: '', failedAt: 0, lastHello: Date.now(), cands: {} };
+    S.peers.set(id, peer);
+    log('rtc', `found peer ${short(id)}`);
+  }
+  return peer;
+}
+
+function onSignal(p) {
+  if (p.t === 'hello') {
+    const peer = peerRecord(p.from);
+    peer.lastHello = Date.now();
+    if (peer.pc && !peer.failed) return;
+    if (peer.failed && Date.now() - peer.failedAt < 15000) return;
+    // Of each pair, the lower id makes the offer, so two peers never offer to each other at once.
+    if (S.selfId < p.from) startOffer(peer);
+    else if (!p.to) {
+      // They offer. If no offer turns up, this side also counts the pair as failed.
+      Object.assign(peer, { sig: 'waiting for their offer', waitingSince: Date.now(), failed: false, chan: '—' });
+      publish({ t: 'hello', to: p.from });
+    }
+  } else if (p.t === 'offer' && typeof p.sdp === 'string') {
+    acceptOffer(peerRecord(p.from), p.sdp);
+  } else if (p.t === 'answer' && typeof p.sdp === 'string') {
+    const peer = S.peers.get(p.from);
+    if (!peer || !peer.pc || peer.pc.signalingState !== 'have-local-offer') return;
+    peer.sig = 'answer received';
+    peer.pc.setRemoteDescription({ type: 'answer', sdp: p.sdp }).catch((e) => markFailed(peer, 'bad answer: ' + e.message));
+  } else if (p.t === 'bye') {
+    dropPeer(p.from, 'said goodbye');
+  }
+  render();
+}
+
+function closePc(peer) {
+  clearTimeout(peer.timeout);
+  if (peer.pc) { const pc = peer.pc; peer.pc = null; peer.dc = null; pc.close(); }
+}
+
+function createPc(peer, role) {
+  closePc(peer);
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
+  // A pre-negotiated channel: both sides create it with the same id, so neither waits for the other to announce it.
+  const dc = pc.createDataChannel('game', { negotiated: true, id: 0 });
+  Object.assign(peer, { pc, dc, role, waitingSince: 0, failed: false, failReason: '', ice: 'new', chan: 'connecting', route: '', rtt: null, cands: {} });
+  const mine = () => peer.pc === pc;
+  pc.onicecandidate = (e) => {
+    if (!mine() || !e.candidate || !e.candidate.candidate) return;
+    const type = / typ (\w+)/.exec(e.candidate.candidate)?.[1] || '?';
+    peer.cands[type] = (peer.cands[type] || 0) + 1;
+  };
+  pc.onicegatheringstatechange = () => {
+    if (mine() && pc.iceGatheringState === 'complete') log('rtc', `${short(peer.id)}: gathered candidates ${Object.entries(peer.cands).map(([k, v]) => v + ' ' + k).join(', ') || 'none'}`);
+  };
+  pc.oniceconnectionstatechange = () => {
+    if (!mine()) return;
+    peer.ice = pc.iceConnectionState;
+    log('rtc', `${short(peer.id)}: ICE ${peer.ice}`);
+    if (peer.ice === 'failed') markFailed(peer, 'ICE found no working route (no TURN server)');
+    render();
+  };
+  dc.onopen = () => {
+    if (!mine()) return;
+    clearTimeout(peer.timeout);
+    peer.chan = 'open';
+    peer.lastData = Date.now();
+    log('data', `${short(peer.id)}: data channel open`);
+    broadcastInfo();
+    render();
+  };
+  dc.onclose = () => {
+    if (!mine()) return;
+    if (peer.chan === 'open') dropPeer(peer.id, 'data channel closed');
+  };
+  dc.onmessage = (e) => { if (mine()) { peer.lastData = Date.now(); onData(peer, e.data); } };
+  peer.timeout = setTimeout(() => { if (mine() && peer.chan !== 'open') markFailed(peer, `not connected after ${CONNECT_TIMEOUT_MS / 1000} s`); }, CONNECT_TIMEOUT_MS);
+  return pc;
+}
+
+// Sending the whole SDP once ICE gathering is done costs one relay message instead of one per candidate.
+function gathered(pc) {
+  return new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    const t = setTimeout(resolve, 3000);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); } });
+  });
+}
+
+async function startOffer(peer) {
+  const pc = createPc(peer, 'offerer');
+  peer.sig = 'making offer';
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    if (peer.pc !== pc) return;
+    peer.sig = 'offer sent';
+    await publish({ t: 'offer', to: peer.id, sdp: pc.localDescription.sdp });
+  } catch (e) { if (peer.pc === pc) markFailed(peer, 'offer failed: ' + e.message); }
+}
+
+async function acceptOffer(peer, sdp) {
+  const pc = createPc(peer, 'answerer');
+  peer.sig = 'offer received';
+  try {
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    if (peer.pc !== pc) return;
+    peer.sig = 'answer sent';
+    await publish({ t: 'answer', to: peer.id, sdp: pc.localDescription.sdp });
+  } catch (e) { if (peer.pc === pc) markFailed(peer, 'answer failed: ' + e.message); }
+}
+
+function markFailed(peer, reason) {
+  if (peer.failed) return;
+  closePc(peer);
+  Object.assign(peer, { failed: true, failReason: reason, failedAt: Date.now(), chan: 'failed' });
+  log('err', `${short(peer.id)}: connection failed, ${reason}. Will retry when it says hello again.`);
+  broadcastInfo();
+  render();
+}
+
+function dropPeer(id, reason) {
+  const peer = S.peers.get(id);
+  if (!peer) return;
+  closePc(peer);
+  S.peers.delete(id);
+  if (S.game) S.game.votes.delete(id);
+  log('rtc', `${short(id)} left: ${reason}`);
+  broadcastInfo();
+  render();
+}
+
+async function updateStats() {
+  for (const peer of openPeers()) {
+    if (!peer.pc) continue;
+    try {
+      const stats = await peer.pc.getStats();
+      let pair = null;
+      stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+      if (!pair) stats.forEach((s) => { if (!pair && s.type === 'candidate-pair' && (s.selected || (s.nominated && s.state === 'succeeded'))) pair = s; });
+      if (!pair) continue;
+      const lc = stats.get(pair.localCandidateId), rc = stats.get(pair.remoteCandidateId);
+      peer.route = lc && rc ? `${lc.candidateType} → ${rc.candidateType}, ${lc.protocol}` : '';
+      peer.rtt = typeof pair.currentRoundTripTime === 'number' ? pair.currentRoundTripTime : null;
+    } catch { /* the connection closed while we asked */ }
+  }
+  render();
+}
+
+/* ===================== DATA CHANNEL MESSAGES ===================== */
+function sendTo(peer, msg) { if (peer.dc && peer.dc.readyState === 'open') { peer.dc.send(JSON.stringify(msg)); return true; } return false; }
+function broadcast(msg, quiet) {
+  const n = openPeers().filter((p) => sendTo(p, msg)).length;
+  if (!quiet) log('data', `↑ ${describe(msg)} to ${n} peer${n === 1 ? '' : 's'}`);
+}
+function snapshot() {
+  const g = S.game;
+  return { id: g.id, round: g.round, board: g.board, msLeft: Math.max(0, g.deadline - Date.now()), votes: [...g.votes].map(([id, v]) => [id, v.cell, v.team]) };
+}
+function infoMessage() {
+  return { t: 'info', team: S.team, links: openPeers().map((p) => p.id), failed: [...S.peers.values()].filter((p) => p.failed).map((p) => p.id), game: snapshot() };
+}
+function broadcastInfo(beat) {
+  if (!S.room) return;
+  const msg = infoMessage();
+  const n = openPeers().filter((p) => sendTo(p, msg)).length;
+  if (n) log('data', `↑ info (team, links, game state) to ${n} peer${n === 1 ? '' : 's'}`, beat);
+}
+const cellName = (c) => ['top left', 'top', 'top right', 'left', 'center', 'right', 'bottom left', 'bottom', 'bottom right'][c] || '?';
+function describe(m) {
+  if (m.t === 'vote') return `vote ${m.team} → ${cellName(m.cell)}`;
+  if (m.t === 'move') return `move ${m.team} → ${cellName(m.cell)} (${m.reason === 'no votes' ? 'no votes, so picked by hash' : m.reason === 'tie' ? 'tie, picked by hash' : 'most votes'}, ${m.voters} counted)`;
+  if (m.t === 'reset') return `new game #${m.game + 1}`;
+  return m.t;
+}
+
+function onData(peer, raw) {
+  let m;
+  try { m = JSON.parse(raw); } catch { return; }
+  if (!m || typeof m !== 'object') return;
+  const g = S.game;
+  if (m.t === 'info') {
+    const changed = peer.team !== m.team;
+    peer.team = m.team === 'X' || m.team === 'O' ? m.team : null;
+    peer.links = Array.isArray(m.links) ? m.links.filter((x) => typeof x === 'string') : [];
+    peer.failedLinks = Array.isArray(m.failed) ? m.failed.filter((x) => typeof x === 'string') : [];
+    log('data', `↓ info from ${short(peer.id)}: team ${peer.team || 'none'}, ${peer.links.length} link${peer.links.length === 1 ? '' : 's'}`, !changed);
+    if (m.game) adoptGame(m.game, peer);
+  } else if (m.t === 'vote') {
+    if (m.game !== g.id || m.round !== g.round || !validCell(m.cell) || (m.team !== 'X' && m.team !== 'O')) return;
+    g.votes.set(peer.id, { cell: m.cell, team: m.team });
+    log('data', `↓ ${describe(m)} from ${short(peer.id)}`);
+  } else if (m.t === 'move') {
+    log('data', `↓ ${describe(m)} from referee ${short(peer.id)}`);
+    applyMove(m, peer);
+  } else if (m.t === 'reset') {
+    log('data', `↓ new game from ${short(peer.id)}`);
+    applyReset(m.game);
+  } else if (m.t === 'bye') {
+    dropPeer(peer.id, 'said goodbye');
+  }
+  render();
+}
+
+/* ===================== GAME FLOW ===================== */
+function adoptGame(snap, peer) {
+  const g = S.game;
+  if (!Number.isInteger(snap.id) || !Number.isInteger(snap.round) || !Array.isArray(snap.board) || snap.board.length !== 9) return;
+  const board = snap.board.map((x) => (x === 'X' || x === 'O' ? x : ''));
+  const cmp = compareGames(snap, g);
+  if (cmp > 0) {
+    const ng = newGame(snap.id);
+    Object.assign(ng, { board, round: snap.round, deadline: Date.now() + Math.min(VOTE_MS, Math.max(0, +snap.msLeft || 0)) });
+    ng.result = outcome(board);
+    if (ng.result) ng.nextAt = Date.now() + NEXT_GAME_MS;
+    S.game = ng;
+    log('game', `caught up from ${short(peer.id)}: game #${snap.id + 1}, move ${snap.round + 1}`);
+  }
+  if (cmp >= 0 && Array.isArray(snap.votes)) {
+    for (const [id, cell, team] of snap.votes) {
+      if (typeof id === 'string' && id !== S.selfId && !S.game.votes.has(id) && validCell(cell)) S.game.votes.set(id, { cell, team });
+    }
+  }
+}
+
+function castVote(cell) {
+  const g = S.game;
+  if (!S.team || g.result || g.board[cell] || turnOf(g.id, g.round) !== S.team) return;
+  g.votes.set(S.selfId, { cell, team: S.team });
+  broadcast({ t: 'vote', game: g.id, round: g.round, cell, team: S.team });
+  render();
+}
+
+function closeRound() {
+  const g = S.game;
+  g.closed = g.round;
+  const team = turnOf(g.id, g.round);
+  const d = decideMove(g.board, g.votes, team, `${S.room.topic}:${g.id}:${g.round}`);
+  const m = { t: 'move', game: g.id, round: g.round, cell: d.cell, team, reason: d.reason, voters: d.votes, counts: d.counts };
+  broadcast(m);
+  applyMove(m, null);
+}
+
+function applyMove(m, fromPeer) {
+  const g = S.game;
+  if (m.game !== g.id || m.round !== g.round || !validCell(m.cell) || g.board[m.cell] || m.team !== turnOf(g.id, g.round)) {
+    if (fromPeer) log('game', `ignored a move for game #${m.game + 1}, move ${m.round + 1} (here: game #${g.id + 1}, move ${g.round + 1})`);
+    return;
+  }
+  if (fromPeer) {
+    const mine = decideMove(g.board, g.votes, m.team, `${S.room.topic}:${g.id}:${g.round}`);
+    if (mine.cell !== m.cell || mine.votes !== m.voters) {
+      log('game', `the referee counted ${m.voters} vote${m.voters === 1 ? '' : 's'} and chose ${cellName(m.cell)}; the votes that reached you say ${cellName(mine.cell)} (${mine.votes}). Taking the referee's move.`);
+    }
+  }
+  g.board[m.cell] = m.team;
+  g.round++;
+  g.votes = new Map();
+  g.deadline = Date.now() + VOTE_MS;
+  g.result = outcome(g.board);
+  log('game', `${m.team} takes ${cellName(m.cell)} (${m.reason})${fromPeer ? '' : ', as referee'}`);
+  if (g.result) {
+    g.nextAt = Date.now() + NEXT_GAME_MS;
+    log('game', g.result.winner === 'draw' ? 'draw' : `team ${g.result.winner} wins`);
+  }
+}
+
+function startNewGame() {
+  const id = S.game.id + 1;
+  broadcast({ t: 'reset', game: id });
+  applyReset(id);
+}
+function applyReset(id) {
+  if (!Number.isInteger(id) || id <= S.game.id) return;
+  S.game = newGame(id);
+  log('game', `game #${id + 1} starts; team ${starterOf(id)} goes first`);
+}
+
+function tick() {
+  if (!S.room) return;
+  const g = S.game;
+  const isRef = referee() === S.selfId;
+  if (!g.result && Date.now() >= g.deadline && g.closed !== g.round && isRef) closeRound();
+  else if (g.result && g.nextAt && Date.now() >= g.nextAt && isRef) startNewGame();
+  renderGame();
+}
+
+/* ===================== JOIN AND LEAVE ===================== */
+async function join(raw) {
+  const name = normalizeRoom(raw);
+  if (!name || S.room) return;
+  const secrets = await roomSecrets(name);
+  const sk = Schnorr.secretKey();
+  Object.assign(S, {
+    room: { name, ...secrets }, keys: { sk, pub: toHex(Schnorr.publicKey(sk)) }, selfId: toHex(randomBytes(6)),
+    subId: 'ttt' + toHex(randomBytes(4)), peers: new Map(), seen: new Set(), team: null, game: newGame(0), helloEvent: null, joinedAt: Date.now(),
+  });
+  lastHello = 0;
+  $('log').textContent = '';
+  $('join-card').hidden = true;
+  $('game-view').hidden = false;
+  $('room-label').textContent = '“' + name + '”';
+  $('f-topic').textContent = S.room.topic;
+  $('f-kind').textContent = KIND;
+  $('f-self').textContent = S.selfId;
+  $('f-pub').textContent = S.keys.pub;
+  try { history.replaceState(null, '', '#room=' + encodeURIComponent(name)); } catch { /* file: URLs in some browsers */ }
+  log('relay', `room "${name}" hashes to ${S.room.topic.slice(0, 16)}…; connecting to ${RELAYS.length} relays`);
+  S.relays = RELAYS.map((u) => new Relay(u));
+  S.relays.forEach((r) => r.connect());
+  S.timers = [
+    setInterval(tick, 250),
+    setInterval(() => sayHello(true), HELLO_EVERY_MS),
+    setInterval(updateStats, 2000),
+    setInterval(() => broadcastInfo(true), HEARTBEAT_MS),
+    setInterval(forgetQuietPeers, 1000),
+  ];
+  setTeam(null);
+  render();
+}
+
+// A tab that is closed or loses its network may never say goodbye, and WebRTC can take 30 s or more to notice.
+// Heartbeats make that a few seconds.
+function forgetQuietPeers() {
+  for (const peer of S.peers.values()) {
+    if (peer.chan === 'open' && Date.now() - peer.lastData > SILENT_MS) { dropPeer(peer.id, `silent for ${SILENT_MS / 1000} s`); continue; }
+    if (!peer.pc && !peer.failed && peer.waitingSince && Date.now() - peer.waitingSince > CONNECT_TIMEOUT_MS) markFailed(peer, `their offer didn't arrive within ${CONNECT_TIMEOUT_MS / 1000} s`);
+    if (peer.chan !== 'open' && !(peer.pc && !peer.failed) && Date.now() - peer.lastHello > FORGET_AFTER_MS) dropPeer(peer.id, 'not heard from');
+  }
+}
+
+function leave() {
+  if (!S.room) return;
+  for (const p of openPeers()) sendTo(p, { t: 'bye' });
+  publish({ t: 'bye' }).finally(() => setTimeout(() => S.relays.forEach((r) => r.close()), 300));
+  const relays = S.relays;
+  S.timers.forEach(clearInterval);
+  for (const p of S.peers.values()) closePc(p);
+  Object.assign(S, { room: null, peers: new Map(), timers: [] });
+  setTimeout(() => relays.forEach((r) => r.close()), 1000);
+  $('game-view').hidden = true;
+  $('join-card').hidden = false;
+}
+
+function setTeam(team) {
+  S.team = team;
+  document.querySelectorAll('.teams button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.team || null) === team)));
+  if (S.game) {
+    const v = S.game.votes.get(S.selfId);
+    if (v && v.team !== team) S.game.votes.delete(S.selfId);
+  }
+  if (S.room) { log('game', team ? `you joined team ${team}` : 'you are watching'); broadcastInfo(); }
+  render();
+}
+
+/* ===================== RENDERING ===================== */
+let renderQueued = false;
+function render() {
+  if (renderQueued || !S.room) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; if (S.room) { renderGame(); renderNet(); } });
+}
+
+function teamCounts() {
+  const c = { X: 0, O: 0 };
+  if (S.team) c[S.team]++;
+  for (const p of openPeers()) if (p.team) c[p.team]++;
+  return c;
+}
+
+function renderGame() {
+  const g = S.game;
+  const turn = turnOf(g.id, g.round);
+  const myVote = g.votes.get(S.selfId);
+  const counts = decideMove(g.board, g.votes, turn, '').counts;
+  const board = $('board');
+  if (board.children.length !== 9) {
+    board.textContent = '';
+    for (let i = 0; i < 9; i++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'gridcell');
+      b.addEventListener('click', () => castVote(i));
+      board.appendChild(b);
+    }
+  }
+  const canVote = !!S.team && S.team === turn && !g.result;
+  [...board.children].forEach((b, i) => {
+    const mark = g.board[i];
+    b.className = (mark || '') + (g.result?.line?.includes(i) ? ' win' : '') + (!mark && myVote && myVote.cell === i && myVote.team === turn ? ' mine' : '');
+    b.textContent = mark;
+    if (!mark && counts[i]) { const s = document.createElement('span'); s.className = 'votes'; s.textContent = counts[i] + '✓'; b.appendChild(s); }
+    b.disabled = !canVote || !!mark;
+    b.setAttribute('aria-label', `${cellName(i)}: ${mark || 'empty'}${counts[i] ? ', ' + counts[i] + ' vote' + (counts[i] === 1 ? '' : 's') : ''}`);
+  });
+  const left = Math.max(0, g.deadline - Date.now());
+  const status = $('status');
+  const tc = teamCounts();
+  if (g.result) {
+    status.innerHTML = g.result.winner === 'draw' ? 'Draw.' : `<span class="${g.result.winner.toLowerCase()}">Team ${g.result.winner}</span> wins!`;
+    status.append(' Next game in ' + Math.ceil(Math.max(0, g.nextAt - Date.now()) / 1000) + ' s.');
+    $('timer').firstElementChild.style.width = '0';
+  } else {
+    const voted = [...g.votes.values()].filter((v) => v.team === turn).length;
+    status.innerHTML = `<span class="${turn.toLowerCase()}">Team ${turn}</span>'s turn. `;
+    status.append(left > 0 ? `${Math.ceil(left / 1000)} s left. ` : 'Waiting for the referee. ', tc[turn] ? `${voted} of ${tc[turn]} voted.` : `Nobody is on team ${turn}, so a square will be picked for it.`);
+    $('timer').firstElementChild.style.width = (100 * left / VOTE_MS).toFixed(1) + '%';
+  }
+  $('role-hint').textContent = !S.team ? 'You are watching. Pick a team to vote.'
+    : g.result ? `You are on team ${S.team}.`
+    : canVote ? `You are on team ${S.team}. Tap a square to vote; you can change it until time runs out.`
+    : `You are on team ${S.team}. Wait for team ${turn} to move.`;
+  const ref = referee();
+  $('f-ref').innerHTML = '';
+  $('f-ref').append(Object.assign(document.createElement('span'), { className: 'mono', textContent: short(ref) }), ref === S.selfId ? ' (you)' : '', ' — lowest connected peer id; keeps time and announces moves');
+}
+
+function badge(text, cls) { const s = document.createElement('span'); s.className = 'st ' + cls; s.textContent = text; return s; }
+function cell(tr, content, cls) { const td = document.createElement('td'); if (cls) td.className = cls; td.append(content); tr.appendChild(td); return td; }
+const stateClass = (s) => (/^(open|connected|completed)$/.test(s) ? 'good' : /^(failed|closed|error|disconnected)$/.test(s) ? 'bad' : 'wait');
+
+function renderNet() {
+  // Relays
+  const rb = $('relays');
+  rb.textContent = '';
+  for (const r of S.relays) {
+    const tr = document.createElement('tr');
+    cell(tr, r.host, 'mono');
+    cell(tr, badge(r.state, stateClass(r.state)));
+    cell(tr, String(r.sent));
+    cell(tr, String(r.recv));
+    cell(tr, r.note, 'note');
+    rb.appendChild(tr);
+  }
+  // Peers
+  const pb = $('peers');
+  pb.textContent = '';
+  const peers = [...S.peers.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  $('peers-empty').hidden = peers.length > 0;
+  for (const p of peers) {
+    const tr = document.createElement('tr');
+    const idCell = cell(tr, short(p.id), 'mono');
+    idCell.title = p.id;
+    cell(tr, p.team ? Object.assign(document.createElement('span'), { className: 't' + p.team.toLowerCase(), textContent: p.team }) : '—');
+    cell(tr, `${p.sig}${p.role ? ' (' + (p.role === 'offerer' ? 'we offer' : 'they offer') + ')' : ''}`);
+    cell(tr, badge(p.ice, stateClass(p.ice)));
+    const ch = cell(tr, badge(p.chan, stateClass(p.chan)));
+    if (p.failed) ch.title = p.failReason;
+    cell(tr, p.route || '—');
+    cell(tr, p.rtt === null ? '—' : Math.round(p.rtt * 1000) + ' ms');
+    pb.appendChild(tr);
+  }
+  // Mesh
+  const reports = new Map(openPeers().map((p) => [p.id, { links: p.links, failed: p.failedLinks }]));
+  const mine = { links: openPeers().map((p) => p.id), failed: peers.filter((p) => p.failed).map((p) => p.id) };
+  const mesh = meshSummary(S.selfId, mine, reports, peers.map((p) => p.id));
+  drawMesh(mesh);
+  const n = mesh.ids.length;
+  $('mesh-summary').textContent = `${n} player${n === 1 ? '' : 's'} known. A full mesh needs ${mesh.expected} connection${mesh.expected === 1 ? '' : 's'} (N(N−1)/2); ${mesh.up} ${mesh.up === 1 ? 'is' : 'are'} up. You hold ${mine.links.length} of your ${n - 1}.`;
+  $('mesh-failed').textContent = mesh.failed.length
+    ? 'Failed pairs: ' + mesh.failed.map((e) => short(e.a) + '–' + short(e.b)).join(', ') + '. These players can’t see each other’s votes.'
+    : 'Lines: solid is connected, dashed is still connecting or not reported, dotted red is failed. Other players report their own links, so you see connections you aren’t part of.';
+}
+
+function drawMesh(mesh) {
+  const svg = $('mesh-svg');
+  const NS = 'http://www.w3.org/2000/svg';
+  svg.textContent = '';
+  const n = mesh.ids.length;
+  const pos = new Map(mesh.ids.map((id, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    return [id, n === 1 ? [150, 150] : [150 + 110 * Math.cos(a), 150 + 110 * Math.sin(a)]];
+  }));
+  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; };
+  for (const e of mesh.edges) {
+    const [x1, y1] = pos.get(e.a), [x2, y2] = pos.get(e.b);
+    el('line', { x1, y1, x2, y2, class: 'edge-' + e.state });
+  }
+  const teamOf = (id) => (id === S.selfId ? S.team : S.peers.get(id)?.team);
+  for (const id of mesh.ids) {
+    const [x, y] = pos.get(id);
+    const t = teamOf(id);
+    el('circle', { cx: x, cy: y, r: 18, class: (id === S.selfId ? 'self ' : '') + (t || '') });
+    el('text', { x, y: y + 4, 'text-anchor': 'middle' }).textContent = t || '·';
+    el('text', { x, y: y + 32, 'text-anchor': 'middle' }).textContent = id === S.selfId ? 'you' : short(id);
+  }
+}
+
+/* ===================== WIRING ===================== */
+function boot() {
+  const m = /^#room=(.+)$/.exec(location.hash);
+  if (m) { try { $('room-name').value = decodeURIComponent(m[1]); } catch { /* malformed link */ } }
+  $('join-form').addEventListener('submit', (e) => { e.preventDefault(); join($('room-name').value); });
+  document.querySelectorAll('.teams button').forEach((b) => b.addEventListener('click', () => setTeam(b.dataset.team || null)));
+  $('new-game').addEventListener('click', () => { if (S.room) startNewGame(); render(); });
+  $('leave').addEventListener('click', leave);
+  $('copy-link').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.href); $('copy-link').textContent = 'Copied'; } catch { $('copy-link').textContent = 'Copy failed'; }
+    setTimeout(() => { $('copy-link').textContent = 'Copy room link'; }, 1500);
+  });
+  // Tell the others right away when this tab closes, rather than letting them time out.
+  window.addEventListener('pagehide', () => { if (S.room) for (const p of openPeers()) sendTo(p, { t: 'bye' }); });
+}
+
+/* ===================== SELF TEST (runs only with #test) ===================== */
+async function selfTest() {
+  const fails = [];
+  let n = 0;
+  const ok = (cond, name, detail) => { n++; if (!cond) fails.push(name + (detail !== undefined ? ' — got ' + JSON.stringify(detail) : '')); };
+  try {
+    // SHA-256 of "abc" (FIPS 180-2).
+    ok(toHex(await sha256('abc')) === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'sha256("abc")');
+    ok(toB64(fromB64('AAEC/w==')).length === 8 && toHex(fromB64('AAEC/w==')) === '000102ff', 'base64 round trip');
+
+    // BIP-340 test vectors 0 and 1 (github.com/bitcoin/bips, bip-0340/test-vectors.csv).
+    const V = [
+      { sk: '0000000000000000000000000000000000000000000000000000000000000003', pk: 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9', aux: '0'.repeat(64), msg: '0'.repeat(64),
+        sig: 'e907831f80848d1069a5371b402410364bdf1c5f8307b0084c55f1ce2dca821525f66a4a85ea8b71e482a74f382d2ce5ebeee8fdb2172f477df4900d310536c0' },
+      { sk: 'b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfef', pk: 'dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659', aux: '0'.repeat(63) + '1', msg: '243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89',
+        sig: '6896bd60eeae296db48a229ff71dfe071bde413e6d43f917dc8dcf8c78de33418906d11ac976abccb20b091292bff4ea897efcb639ea871cfa95f6de339e4b0a' },
+    ];
+    for (const [i, v] of V.entries()) {
+      ok(toHex(Schnorr.publicKey(fromHex(v.sk))) === v.pk, `BIP-340 vector ${i}: public key`);
+      const sig = toHex(await Schnorr.sign(fromHex(v.msg), fromHex(v.sk), fromHex(v.aux)));
+      ok(sig === v.sig, `BIP-340 vector ${i}: signature`, sig);
+      ok(await Schnorr.verify(fromHex(v.sig), fromHex(v.msg), fromHex(v.pk)), `BIP-340 vector ${i}: verifies`);
+      const bad = fromHex(v.sig); bad[63] ^= 1;
+      ok(!(await Schnorr.verify(bad, fromHex(v.msg), fromHex(v.pk))), `BIP-340 vector ${i}: a changed signature fails`);
+    }
+    const sk = Schnorr.secretKey();
+    const keys = { sk, pub: toHex(Schnorr.publicKey(sk)) };
+    ok(keys.pub.length === 64, 'a new key has a 32-byte x-only public key');
+
+    // Nostr event: id per NIP-01, signature over the id.
+    const ev = await makeEvent({ sk: fromHex(V[1].sk), pub: V[1].pk }, KIND, [['x', 'ab']], 'hi', 1700000000, fromHex(V[0].aux));
+    ok(ev.id === toHex(await sha256('[0,"' + V[1].pk + '",1700000000,' + KIND + ',[["x","ab"]],"hi"]')), 'event id is the hash of the NIP-01 serialization');
+    ok(await Schnorr.verify(fromHex(ev.sig), fromHex(ev.id), fromHex(ev.pubkey)), 'event signature verifies');
+    ok(KIND >= 20000 && KIND < 30000, 'event kind is in the ephemeral range');
+
+    // Room secrets and encryption.
+    const a = await roomSecrets('lobby'), a2 = await roomSecrets('lobby'), b = await roomSecrets('other');
+    ok(a.topic === a2.topic && a.topic !== b.topic && /^[0-9a-f]{64}$/.test(a.topic), 'the room hash is stable and differs per room');
+    const sealed = await seal(a.key, { t: 'offer', sdp: 'v=0' });
+    ok((await unseal(a2.key, sealed))?.sdp === 'v=0', 'a peer in the same room can open a sealed message');
+    ok((await unseal(b.key, sealed)) === null, 'a peer in another room cannot');
+    ok(!sealed.includes('offer'), 'sealed content does not show the message');
+    ok(normalizeRoom('  My  Room ') === 'my room', 'room names ignore case and extra spaces');
+
+    // Game rules.
+    ok(outcome(['X', 'X', 'X', '', 'O', 'O', '', '', ''])?.winner === 'X', 'three in a row wins');
+    ok(outcome(['X', 'O', 'X', 'X', 'O', 'O', 'O', 'X', 'X'])?.winner === 'draw', 'a full board with no line is a draw');
+    ok(outcome(['X', 'O', '', '', '', '', '', '', '']) === null, 'a game in progress has no outcome');
+    ok(turnOf(0, 0) === 'X' && turnOf(0, 1) === 'O' && turnOf(1, 0) === 'O', 'X starts game 1, O starts game 2, turns alternate');
+    const empty = Array(9).fill('');
+    const votes = (...v) => v.map(([id, cell, team], i) => [id || 'p' + i, { cell, team }]);
+    let d = decideMove(empty, votes(['a', 4, 'X'], ['b', 4, 'X'], ['c', 0, 'X']), 'X', 's');
+    ok(d.cell === 4 && d.reason === 'most votes' && d.votes === 3, 'the most-voted square wins', d);
+    d = decideMove(empty, votes(['a', 4, 'X'], ['b', 4, 'O'], ['c', 0, 'X'], ['d', 0, 'O']), 'X', 's');
+    ok(d.reason === 'tie' && d.votes === 2 && [0, 4].includes(d.cell), 'votes from the other team are ignored; a tie picks one of the tied squares', d);
+    const tieA = decideMove(empty, votes(['a', 2, 'X'], ['b', 6, 'X']), 'X', 'room:0:3');
+    const tieB = decideMove(empty, votes(['z', 6, 'X'], ['y', 2, 'X']), 'X', 'room:0:3');
+    ok(tieA.cell === tieB.cell, 'a tie is settled the same way whatever order the votes arrived in');
+    const seeds = new Set(Array.from({ length: 20 }, (_, i) => decideMove(empty, [], 'X', 'r:' + i).cell));
+    ok(seeds.size > 1, 'with no votes, different moves pick different squares', [...seeds]);
+    const half = ['X', 'O', 'X', 'O', '', '', '', '', ''];
+    d = decideMove(half, votes(['a', 0, 'X']), 'X', 's');
+    ok(d.reason === 'no votes' && !half[d.cell], 'a vote for a taken square is ignored, and the pick is an empty square', d);
+    d = decideMove(half, new Map([['a', { cell: 5, team: 'X' }]]).set('a', { cell: 6, team: 'X' }), 'X', 's');
+    ok(d.cell === 6, 'a peer’s last vote is the one that counts');
+    ok(compareGames({ id: 1, round: 0 }, { id: 0, round: 7 }) > 0 && compareGames({ id: 2, round: 3 }, { id: 2, round: 4 }) < 0, 'a later game, then more moves, is further along');
+    ok(pickReferee(['c3', 'a1', 'b2']) === 'a1', 'the referee is the lowest id');
+
+    // Mesh accounting.
+    const mesh = meshSummary('a', { links: ['b'], failed: ['c'] }, new Map([['b', { links: ['a', 'd'], failed: [] }]]), ['b', 'c']);
+    ok(mesh.ids.join() === 'a,b,c,d', 'the mesh includes peers others report', mesh.ids);
+    ok(mesh.expected === 6, 'a full mesh of 4 needs 6 connections', mesh.expected);
+    ok(mesh.up === 2, 'two links are up (a–b, b–d)', mesh.up);
+    ok(mesh.failed.length === 1 && mesh.failed[0].a === 'a' && mesh.failed[0].b === 'c', 'the failed pair is a–c', mesh.failed);
+  } catch (e) { fails.push('exception during self-test: ' + (e && e.message)); }
+  if (fails.length) { console.error('[mesh-tic-tac-toe] self-test: ' + fails.length + ' of ' + n + ' checks FAILED'); fails.forEach((f) => console.error('  ✗ ' + f)); }
+  else console.info('[mesh-tic-tac-toe] self-test: all ' + n + ' checks passed');
+  return { total: n, failures: fails };
+}
+
+// Test contract shared with tools/: set window.portaTestResult before load, then show the result on the page.
+function runTestsIfRequested() {
+  if (location.hash !== '#test') return;
+  const show = (r) => {
+    let el = $('test-report');
+    if (!el) { el = document.createElement('div'); el.id = 'test-report'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.className = r.failures.length ? 'fail' : 'pass';
+    el.textContent = r.failures.length
+      ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map((f) => '✗ ' + f).join('\n')
+      : 'Self-test: all ' + r.total + ' checks passed';
+    return r;
+  };
+  window.portaTestResult = selfTest().then(show);
+}
+
+boot();
+runTestsIfRequested();
+window.addEventListener('hashchange', runTestsIfRequested);
+</script>
+</body>
+</html>
