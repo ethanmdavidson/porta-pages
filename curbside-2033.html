@@ -203,7 +203,7 @@
     <section id="pause" class="dlg" hidden>
       <div class="box">
         <h2>Paused</h2>
-        <p class="sub">Instance suspended. You will not notice.</p>
+        <p class="sub">Instance suspended.</p>
         <div class="row"><button id="b-resume" type="button">Resume</button><button id="b-quit" type="button">End shift</button><button id="b-mute" type="button">Sound: on</button></div>
       </div>
     </section>
@@ -1339,23 +1339,29 @@
     b.addEventListener('lostpointercapture', off);
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
-  // The wheel: drag sideways to turn it. It springs back to centre when let go.
+  // The wheel: drag sideways to turn it. It springs back to centre when let go. A tap on the hub sounds the horn.
   const wheel = $('#wheel'), wheelSvg = wheel.querySelector('svg');
-  let wheelId = null, wheelX0 = 0;
+  let wheelId = null, wheelX0 = 0, wheelY0 = 0, wheelMoved = 0;
   const wheelSpan = () => wheel.clientWidth * 0.45;
   wheel.addEventListener('pointerdown', (e) => {
     e.preventDefault(); ensureAudio();
-    wheelId = e.pointerId; wheelX0 = e.clientX; wheelSteer = 0;
+    wheelId = e.pointerId; wheelX0 = e.clientX; wheelY0 = e.clientY; wheelMoved = 0; wheelSteer = 0;
     try { wheel.setPointerCapture(e.pointerId); } catch (err) { /* fine without */ }
     wheel.classList.remove('free');
   });
   wheel.addEventListener('pointermove', (e) => {
     if (e.pointerId !== wheelId) return;
+    wheelMoved = Math.max(wheelMoved, Math.hypot(e.clientX - wheelX0, e.clientY - wheelY0));
     wheelSteer = clamp((e.clientX - wheelX0) / wheelSpan(), -1, 1);
     wheelSvg.style.transform = 'rotate(' + Math.round(wheelSteer * 120) + 'deg)';
   });
   const wheelOff = (e) => {
     if (e.pointerId !== wheelId) return;
+    if (e.type === 'pointerup' && wheelMoved < 8) {
+      // The hub sits at the middle of the wheel's bottom edge, since only the top half shows.
+      const r = wheel.getBoundingClientRect();
+      if (Math.hypot(wheelX0 - (r.left + r.width / 2), wheelY0 - r.bottom) < r.width * 0.2) edge.horn = true;
+    }
     wheelId = null; wheelSteer = null;
     wheel.classList.add('free'); wheelSvg.style.transform = '';
   };
@@ -1381,7 +1387,7 @@
   }
   function start() {
     setGame(newGame(randomSeed()));
-    say(game, 'INSTANCE #' + (4000000 + game.seed % 6000000).toLocaleString('en-US') + ' BOOTED. ' + game.totalBins + ' BINS. GOOD MORNING, MIGUEL. IT IS 2033.', 'hq');
+    say(game, 'INSTANCE #' + (4000000 + game.seed % 6000000).toLocaleString('en-US') + ' BOOTED. GOOD MORNING, MIGUEL. IT IS 2033. ' + game.totalBins + ' BINS.', 'hq');
     keys.clear();
     mode = 'play'; showOnly(null);
     if (document.activeElement) document.activeElement.blur();
