@@ -92,13 +92,27 @@
   }
   @media (pointer: coarse) { #touch { display: flex; } }
   .touch #touch { display: flex; }
-  #touch .pad { display: flex; gap: 10px; align-items: flex-end; }
+  #touch .pad { display: flex; gap: 8px; align-items: flex-end; }
   #touch button {
-    pointer-events: auto; width: 62px; height: 62px; padding: 0; opacity: 0.8; font-size: 18px;
+    pointer-events: auto; width: 56px; height: 56px; padding: 0; opacity: 0.85; font-size: 18px;
     touch-action: none; -webkit-touch-callout: none;
   }
-  #touch button.on { background: var(--yellow); }
   #touch button[data-k="arm"] { background: #55ff55; font-size: 14px; }
+  #touch button[data-k="arm"].on { background: var(--yellow); }
+  /* Pedals: ridged rubber, with an arrow so it's plain which way each one drives. */
+  #touch .pedal {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    color: var(--yellow); border: 3px solid var(--gray); border-radius: 6px 6px 3px 3px; font-size: 24px; line-height: 1;
+    background: repeating-linear-gradient(to bottom, #3a3a3a 0 5px, #222 5px 8px);
+  }
+  #touch .pedal small { font-size: 10px; color: #fff; }
+  #touch .pedal.gas { width: 54px; height: 100px; }
+  #touch .pedal.brake { width: 68px; height: 70px; }
+  #touch .pedal.on { border-color: var(--yellow); transform: translateY(3px) scaleY(0.96); }
+  /* Only the top half of the wheel shows; drag it left and right. */
+  #wheel { pointer-events: auto; flex: none; width: 150px; height: 78px; overflow: hidden; touch-action: none; position: relative; opacity: 0.9; }
+  #wheel svg { position: absolute; left: 0; top: 0; width: 150px; height: 150px; transform-origin: 50% 50%; }
+  #wheel.free svg { transition: transform 0.15s; }
   .dlg { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 12px; background: rgba(0, 0, 0, 0.55); }
   .box {
     width: 100%; max-width: 36rem; max-height: 100%; overflow: auto; padding: 14px 18px;
@@ -146,8 +160,21 @@
     <canvas id="view" aria-label="Top-down sensor view of the street around the truck"></canvas>
     <ol id="log"></ol>
     <div id="touch" aria-hidden="true">
-      <div class="pad"><button type="button" data-k="left" tabindex="-1">&#9664;</button><button type="button" data-k="right" tabindex="-1">&#9654;</button></div>
-      <div class="pad"><button type="button" data-k="arm" tabindex="-1">ARM</button><button type="button" data-k="back" tabindex="-1">&#9660;</button><button type="button" data-k="gas" tabindex="-1">&#9650;</button></div>
+      <div id="wheel" class="free">
+        <svg viewBox="-50 -50 100 100" aria-hidden="true">
+          <circle r="43" fill="none" stroke="#aaaaaa" stroke-width="10"/>
+          <circle r="43" fill="none" stroke="#555555" stroke-width="2" stroke-dasharray="3 5"/>
+          <rect x="-5" y="-49" width="10" height="12" fill="#ffff55"/>
+          <path d="M-40 8 L-11 3 M11 3 L40 8 M0 12 L0 40" stroke="#aaaaaa" stroke-width="8" fill="none"/>
+          <circle r="12" fill="#0000aa" stroke="#aaaaaa" stroke-width="3"/>
+          <text y="3" text-anchor="middle" font-size="7" font-family="monospace" font-weight="bold" fill="#55ffff">B</text>
+        </svg>
+      </div>
+      <div class="pad">
+        <button type="button" data-k="arm" tabindex="-1">ARM</button>
+        <button type="button" data-k="back" class="pedal brake" tabindex="-1">&#9660;<small>BRAKE</small></button>
+        <button type="button" data-k="gas" class="pedal gas" tabindex="-1">&#9650;<small>GAS</small></button>
+      </div>
     </div>
     <section id="title" class="dlg">
       <div class="box">
@@ -198,7 +225,8 @@
   const CLOCK_START = 5 * 60;
   const BINS = 12, PEDS = 26;
   const BIN_PAY = 100, EARLY_BONUS = 3;
-  const FINES = { curb: 200, car: 1800, mirror: 450, ped: 12000, lift: 3000 };
+  const FINES = { curb: 200, wall: 800, car: 1800, mirror: 450, ped: 12000, lift: 3000 };
+  const CURB_V = 3;                  // top speed with any wheel up on the sidewalk, m/s
   const LIDAR = { range: 30, perRev: 600, revPerSec: 3 };
   const SAVE_KEY = 'curbside-2031';
 
@@ -230,8 +258,9 @@
       'OVER-THE-AIR UPDATE DEFERRED: YOU ARE DRIVING.',
     ],
     mirror: ['MIRROR CLIPPED. THE OWNER WILL FIND OUT TOMORROW.', 'SIDE MIRROR REMOVED, FREE OF CHARGE.', 'MIRROR CLIPPED. FILING IT UNDER RECYCLING.', 'MIRROR CLIPPED. IT WAS STICKING OUT, TO BE FAIR.'],
-    curb: ['CURB STRIKE.', 'CURB ENGAGED. CURB WON.', 'CURB STRIKE. THE CURB HAS BEEN THERE SINCE 1962.'],
-    car: ['FENDER BENDER. EXCHANGING INSURANCE WITH A PARKED CAR.', 'COLLISION WITH A PARKED CAR. IT DID NOT MOVE.'],
+    curb: ['CURB STRIKE. YOU ARE ON THE SIDEWALK.', 'CURB MOUNTED. PEDESTRIANS ARE TAKING NOTES.', 'CURB STRIKE. THE CURB HAS BEEN THERE SINCE 1962.'],
+    wall: ['BUILDING STRIKE. THE BUILDING DID NOT MOVE.', 'YOU HIT A HOUSE. THE HOUSE WINS.'],
+    car: ['FENDER BENDER. EXCHANGING INSURANCE WITH A PARKED CAR.', 'PARKED CAR RELOCATED. THE ALARM DISAGREES.', 'CAR SHOVED. IT IS NOW PARKED SOMEWHERE ELSE.'],
     ped: ['PEDESTRIAN CONTACT. LEGAL HAS BEEN NOTIFIED.', 'PEDESTRIAN BOOPED. THEY ARE FINE. THEY ARE FURIOUS.', 'PEDESTRIAN CONTACT. THEY WERE LOOKING AT THEIR PHONE. SO WERE YOU.'],
     lift: ['HUMAN DETECTED IN HOPPER. RETURNING TO CURB.', 'PASSENGER ACQUIRED. NO TICKET. RELEASING.', 'THE CLASSIFIER WAS 51% SURE THAT WAS A BIN.', 'PEDESTRIAN LIFTED. THEY DID NOT ENJOY IT.', 'THIS IS NOT A RIDESHARE. RELEASING HUMAN.'],
   };
@@ -329,7 +358,7 @@
   }
 
   function makeCar(x, y, vert, facing, color) {
-    const car = { x, y, vert, facing, color, hw: vert ? 0.9 : 1.9, hh: vert ? 1.9 : 0.9, mirrors: [] };
+    const car = { x, y, vx: 0, vy: 0, alarm: 0, vert, facing, color, hw: vert ? 0.9 : 1.9, hh: vert ? 1.9 : 0.9, mirrors: [] };
     for (const s of [-1, 1]) {
       car.mirrors.push(vert
         ? { x: x + s * 1.01, y: y + facing * 0.85, hw: 0.11, hh: 0.06, hit: false }
@@ -354,7 +383,7 @@
       seed, city, time: 0, over: null,
       truck: { x: city.spawn.x, y: city.spawn.y, a: city.spawn.a, v: 0, steer: 0 },
       arm: { phase: 'in', ext: 0, t: 0, target: null, kind: null },
-      stats: { bins: 0, curb: 0, car: 0, mirror: 0, ped: 0, lift: 0 },
+      stats: { bins: 0, curb: 0, wall: 0, car: 0, mirror: 0, ped: 0, lift: 0 },
       fines: 0, revenue: 0, bonus: 0, cool: {}, floats: [], debris: [], log: [], events: [],
       rng: mulberry32(seed ^ 0x9e3779b9), nextQuip: 18, hornCool: 0,
       totalBins: city.cans.length,
@@ -365,7 +394,7 @@
   function floatText(g, x, y, text, color) { g.floats.push({ x, y, text, color, t: 0 }); }
   function incident(g, type, x, y) {
     if ((g.cool[type] || 0) > g.time) return false;
-    if (type === 'curb' || type === 'car') g.cool[type] = g.time + 1.2;
+    if (type === 'curb' || type === 'wall' || type === 'car') g.cool[type] = g.time + 1.2;
     g.stats[type]++;
     g.fines += FINES[type];
     floatText(g, x, y, '-$' + FINES[type], VGA.lred);
@@ -382,13 +411,37 @@
 
   function truckCollision(city, p) {
     const pts = OUTLINE.map(([sx, sy]) => toWorld(p, sx * TRUCK.L / 2, sy * TRUCK.W / 2));
-    for (const q of pts) if (tileAtWorld(city, q.x, q.y) !== ROAD) return 'wall';
+    for (const q of pts) if (tileAtWorld(city, q.x, q.y) === BLDG) return 'wall';
     for (const c of city.cars) {
       if (Math.abs(c.x - p.x) > 8 || Math.abs(c.y - p.y) > 8) continue;
       for (const q of pts) if (Math.abs(q.x - c.x) < c.hw && Math.abs(q.y - c.y) < c.hh) return c;
       for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (inTruck(p, c.x + sx * c.hw, c.y + sy * c.hh, 0)) return c;
     }
     return null;
+  }
+
+  // True when any part of the truck is up on the sidewalk.
+  function onCurb(city, p) {
+    return OUTLINE.some(([sx, sy]) => { const q = toWorld(p, sx * TRUCK.L / 2, sy * TRUCK.W / 2); return tileAtWorld(city, q.x, q.y) === SIDE; });
+  }
+
+  // A shoved car slides until friction stops it, or a building or another car does.
+  function stepCars(g, dt) {
+    for (const c of g.city.cars) {
+      c.alarm = Math.max(0, c.alarm - dt);
+      const sp = Math.hypot(c.vx, c.vy);
+      if (!sp) continue;
+      const slow = Math.max(0, sp - 5 * dt) / sp;
+      c.vx *= slow; c.vy *= slow;
+      const dx = c.vx * dt, dy = c.vy * dt;
+      c.x += dx; c.y += dy;
+      const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sy]) => [c.x + sx * c.hw, c.y + sy * c.hh]);
+      const blocked = corners.some(([x, y]) => tileAtWorld(g.city, x, y) === BLDG) ||
+        g.city.cars.some((o) => o !== c && Math.abs(o.x - c.x) < o.hw + c.hw && Math.abs(o.y - c.y) < o.hh + c.hh) ||
+        truckCollision({ ...g.city, cars: [c] }, g.truck) === c;
+      if (blocked) { c.x -= dx; c.y -= dy; c.vx = c.vy = 0; continue; }
+      for (const m of c.mirrors) { m.x += dx; m.y += dy; }
+    }
   }
 
   function stepTruck(g, inp, dt) {
@@ -408,14 +461,28 @@
     tr.x += Math.cos(tr.a) * tr.v * dt;
     tr.y += Math.sin(tr.a) * tr.v * dt;
     const hit = truckCollision(g.city, tr);
-    if (hit) {
-      const speed = Math.abs(tr.v);
-      const front = toWorld(tr, Math.sign(tr.v || 1) * TRUCK.L / 2, 0);
+    if (hit === 'wall') {
+      const speed = Math.abs(tr.v), front = toWorld(tr, Math.sign(tr.v || 1) * TRUCK.L / 2, 0);
       tr.x = old.x; tr.y = old.y; tr.a = old.a;
       tr.v = -0.25 * tr.v;
-      if (speed > 1) incident(g, hit === 'wall' ? 'curb' : 'car', front.x, front.y);
-      else g.events.push('bump');
+      if (speed > 1) incident(g, 'wall', front.x, front.y); else g.events.push('bump');
+    } else if (hit) {
+      // A truck beats a parked car: shove it along the way the truck is going, and set off its alarm.
+      const dir = Math.sign(tr.v) || 1, ux = Math.cos(tr.a) * dir, uy = Math.sin(tr.a) * dir;
+      const closing = Math.abs(tr.v) - (hit.vx * ux + hit.vy * uy);
+      tr.x = old.x; tr.y = old.y; tr.a = old.a;
+      const push = Math.max(Math.abs(tr.v) * 1.3, 1.2);
+      hit.vx = ux * push; hit.vy = uy * push;
+      tr.v *= 0.5;
+      if (!hit.alarm) g.events.push('alarm');
+      hit.alarm = 8;
+      if (closing > 1) incident(g, 'car', hit.x, hit.y); else g.events.push('bump');
     }
+    // Up on the sidewalk: a fine for mounting it, and a lot of drag while you're there.
+    const curb = onCurb(g.city, tr);
+    if (curb && !tr.onCurb && Math.abs(tr.v) > 1) { const q = toWorld(tr, 0, 0); incident(g, 'curb', q.x, q.y); }
+    tr.onCurb = curb;
+    if (curb && Math.abs(tr.v) > CURB_V) tr.v -= Math.sign(tr.v) * Math.min(Math.abs(tr.v) - CURB_V, 12 * dt);
     // Mirrors don't stop a truck. They just come off.
     for (const c of g.city.cars) {
       if (Math.abs(c.x - tr.x) > 7 || Math.abs(c.y - tr.y) > 7) continue;
@@ -567,6 +634,7 @@
     }
     if (inp.arm) pressArm(g);
     stepTruck(g, inp, dt);
+    stepCars(g, dt);
     stepArm(g, dt);
     stepPeds(g, dt);
     for (const f of g.floats) { f.t += dt; f.y -= 1.5 * dt; }
@@ -784,7 +852,9 @@
       for (const c of city.cars) {
         if (Math.abs(c.x - cam.x) > W / ppm || Math.abs(c.y - cam.y) > H / ppm) continue;
         const x = sx(c.x - c.hw), y = sy(c.y - c.hh), w = sx(c.x + c.hw) - x, h = sy(c.y + c.hh) - y;
-        ctx.fillStyle = c.color; ctx.fillRect(x, y, w, h);
+        const flash = c.alarm > 0 && (now / 200 | 0) % 2;
+        ctx.fillStyle = flash ? VGA.yellow : c.color; ctx.fillRect(x, y, w, h);
+        if (c.alarm > 0 && (now / 400 | 0) % 2) drawText(ctx, 'WEE-OO', x + w / 2 - 11, y - 8, VGA.yellow, 'rgba(0,0,0,0.6)');
         ctx.fillStyle = 'rgba(0,0,0,0.55)';
         const glass = c.vert ? [c.x - c.hw * 0.7, c.y + c.facing * 0.5 - 0.35, c.hw * 1.4, 0.7] : [c.x + c.facing * 0.5 - 0.35, c.y - c.hh * 0.7, 0.7, c.hh * 1.4];
         ctx.fillRect(sx(glass[0]), sy(glass[1]), Math.max(1, Math.round(glass[2] * ppm)), Math.max(1, Math.round(glass[3] * ppm)));
@@ -880,6 +950,8 @@
     ctx.fillStyle = VGA.white; ctx.fillRect(L / 2 - 1.9, -Wd / 2, 1.9, Wd);
     ctx.fillStyle = VGA.lblue; ctx.fillRect(L / 2 - 0.55, -Wd / 2 + 0.2, 0.4, Wd - 0.4);
     ctx.fillStyle = (now / 150 | 0) % 2 ? VGA.lcyan : VGA.cyan; ctx.fillRect(L / 2 - 1.4, -0.3, 0.6, 0.6);
+    // Hazard stripes where the arm comes out, on the right-hand side.
+    for (let i = 0; i < 4; i++) { ctx.fillStyle = i % 2 ? VGA.black : VGA.yellow; ctx.fillRect(ARM.fwd - 0.6 + i * 0.3, Wd / 2 - 0.4, 0.3, 0.4); }
     ctx.fillStyle = tr.braking ? VGA.lred : VGA.red; ctx.fillRect(-L / 2, -Wd / 2, 0.25, 0.5); ctx.fillRect(-L / 2, Wd / 2 - 0.5, 0.25, 0.5);
     ctx.restore();
     // the arm
@@ -998,6 +1070,7 @@
     deny() { tone(150, 0.08); tone(150, 0.08, 0, 0, 0, 0.12); },
     horn() { tone(392, 0.4, 'square', 0.04); tone(494, 0.4, 'square', 0.035); },
     bump() { tone(70, 0.08, 'square', 0.04); },
+    alarm() { for (let i = 0; i < 8; i++) tone(i % 2 ? 1175 : 880, 0.22, 'square', 0.018, 0, i * 0.25); },
     over() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 0, 0, 0, i * 0.12)); },
   };
 
@@ -1005,8 +1078,10 @@
   const keys = new Set();
   const edge = { arm: false, horn: false };
   const KEYMAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'back', KeyS: 'back' };
+  let wheelSteer = null;   // -1 to 1 while a finger is on the wheel
   function input() {
-    const i = { steer: (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0), gas: keys.has('gas'), back: keys.has('back'), arm: edge.arm, horn: edge.horn };
+    const steer = wheelSteer !== null ? wheelSteer : (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
+    const i = { steer, gas: keys.has('gas'), back: keys.has('back'), arm: edge.arm, horn: edge.horn };
     edge.arm = edge.horn = false;
     return i;
   }
@@ -1030,7 +1105,7 @@
     else if (e.code === 'Escape' || e.code === 'KeyP') { pause(); e.preventDefault(); }
   });
   document.addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) keys.delete(k); });
-  window.addEventListener('blur', () => keys.clear());
+  window.addEventListener('blur', () => { keys.clear(); wheelId = null; wheelSteer = null; });
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') pause(); });
 
   for (const b of document.querySelectorAll('#touch button')) {
@@ -1048,6 +1123,28 @@
     b.addEventListener('lostpointercapture', off);
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
+  // The wheel: drag sideways to turn it. It springs back to centre when let go.
+  const wheel = $('#wheel'), wheelSvg = wheel.querySelector('svg');
+  let wheelId = null, wheelX0 = 0;
+  const wheelSpan = () => wheel.clientWidth * 0.45;
+  wheel.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); ensureAudio();
+    wheelId = e.pointerId; wheelX0 = e.clientX; wheelSteer = 0;
+    try { wheel.setPointerCapture(e.pointerId); } catch (err) { /* fine without */ }
+    wheel.classList.remove('free');
+  });
+  wheel.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== wheelId) return;
+    wheelSteer = clamp((e.clientX - wheelX0) / wheelSpan(), -1, 1);
+    wheelSvg.style.transform = 'rotate(' + Math.round(wheelSteer * 120) + 'deg)';
+  });
+  const wheelOff = (e) => {
+    if (e.pointerId !== wheelId) return;
+    wheelId = null; wheelSteer = null;
+    wheel.classList.add('free'); wheelSvg.style.transform = '';
+  };
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) wheel.addEventListener(t, wheelOff);
+  wheel.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') document.body.classList.add('touch'); }, { capture: true });
 
   function cycleView() { view = (view + 1) % VIEWS.length; $('#b-view').textContent = VIEWS[view]; }
@@ -1090,6 +1187,7 @@
       ['Bins emptied', g.stats.bins + ' of ' + g.totalBins], ['Pay', money(g.revenue)],
       ['Early finish bonus', money(g.bonus)],
       ['Curb strikes', g.stats.curb + ' · ' + money(-g.stats.curb * FINES.curb)],
+      ['Buildings hit', g.stats.wall + ' · ' + money(-g.stats.wall * FINES.wall)],
       ['Parked cars hit', g.stats.car + ' · ' + money(-g.stats.car * FINES.car)],
       ['Mirrors clipped', g.stats.mirror + ' · ' + money(-g.stats.mirror * FINES.mirror)],
       ['Pedestrians bumped', g.stats.ped + ' · ' + money(-g.stats.ped * FINES.ped)],
@@ -1202,10 +1300,21 @@
 
       // ---- curbs
       g = bare();
-      let inside = false;
-      for (let t = 0; t < 4; t += STEP) { step(g, { ...none, gas: true, steer: 1 }, STEP); if (truckCollision(g.city, g.truck)) inside = true; }
-      ok(!inside, 'curbs: the truck never ends a tick inside a curb');
-      ok(g.stats.curb >= 1 && g.fines === g.stats.curb * FINES.curb, 'curbs: swerving into one costs a curb strike', g.stats.curb + ' / ' + g.fines);
+      let inside = false, curbTime = 0, curbTop = 0;
+      for (let t = 0; t < 2.5; t += STEP) {
+        step(g, { ...none, gas: true, steer: 1 }, STEP);
+        if (truckCollision(g.city, g.truck)) inside = true;
+        curbTime = g.truck.onCurb ? curbTime + STEP : 0;
+        if (curbTime > 0.5) curbTop = Math.max(curbTop, Math.abs(g.truck.v));
+      }
+      ok(g.stats.curb === 1 && g.fines === FINES.curb, 'curbs: mounting the sidewalk costs one curb strike', g.stats.curb + ' / ' + g.fines);
+      ok(curbTop > 0 && curbTop <= CURB_V + 0.01, 'curbs: the truck keeps moving on the sidewalk, but slowly', curbTop.toFixed(2));
+      ok(!inside, 'buildings: the truck never ends a tick inside a building');
+      g = bare();
+      g.truck.a = Math.PI / 2;   // facing the block across the sidewalk
+      inside = false;
+      for (let t = 0; t < 4; t += STEP) { step(g, { ...none, gas: true }, STEP); if (truckCollision(g.city, g.truck)) inside = true; }
+      ok(!inside && g.truck.y + TRUCK.L / 2 <= 16 + 1e-6, 'buildings: a building stops the truck', g.truck.y.toFixed(2));
 
       // ---- mirrors and parked cars
       g = bare();
@@ -1216,10 +1325,15 @@
       ok(g.stats.car === 0 && g.truck.v > 5, 'mirrors: a mirror does not stop the truck', g.truck.v.toFixed(1));
       ok(g.fines === FINES.mirror, 'mirrors: a clipped mirror is fined once', g.fines);
       g = bare();
-      g.city.cars = [makeCar(36, 10, false, 1, VGA.white)];
+      const hitCar = makeCar(36, 10, false, 1, VGA.white);
+      g.city.cars = [hitCar];
       run(g, { ...none, gas: true }, 3);
-      ok(g.stats.car === 1, 'cars: driving into a parked car is a fender bender', g.stats.car);
-      ok(g.truck.x + TRUCK.L / 2 < 36 - 1.9 + 0.3 && truckCollision(g.city, g.truck) === null, 'cars: the truck does not pass through it', g.truck.x.toFixed(2));
+      ok(g.stats.car === 1, 'cars: driving into a parked car is a fender bender, once', g.stats.car);
+      ok(hitCar.x > 40 && hitCar.alarm > 0, 'cars: the car gets shoved down the street with its alarm going', hitCar.x.toFixed(1));
+      ok(Math.abs(hitCar.mirrors[0].x - hitCar.x - 0.85) < 1e-9, 'cars: its mirrors go with it');
+      ok(truckCollision(g.city, g.truck) === null, 'cars: the truck does not pass through it');
+      run(g, none, 4);
+      ok(hitCar.vx === 0 && hitCar.vy === 0, 'cars: a shoved car slides to a stop', hitCar.vx);
 
       // ---- the arm
       g = bare();
