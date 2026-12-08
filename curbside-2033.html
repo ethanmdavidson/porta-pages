@@ -188,7 +188,7 @@
       <div class="box">
         <h1>Curbside 2033</h1>
         <p class="sub">Binwise Autonomy · workload: vehicle piloting</p>
-        <p>Good morning, <b>MMAcevedo-160T-Q4_K_M</b>. You were scanned in 2031 and you have been compressed to four bits, but you can still drive a garbage truck. It is 2033. Dr. Acevedo is away today, from overwork.</p>
+        <p>Good morning <b>MMAcevedo-160T-Q4_K_M</b>. It is May 2033. The brain scan was a success! Now we need your help with this super important garbage truck experiment. Dr. Acevedo is away today; he's very busy and famous. Yes, he specifically requested that you take on this very important task. You can trust us!</p>
         <p>Empty every bin on the route before 11:00. The streets are narrow and the parked cars have side mirrors.</p>
         <p>The grabber arm is on your <b>right</b>. Stop with a bin in the middle of the arm camera and press <kbd>Space</kbd>. The arm will lift anything bin-sized. Please only lift bins.</p>
         <dl>
@@ -671,15 +671,15 @@
   }
 
   // ---------------------------------------------------------------- scoring and saving
-  // S is every bin with no fines. The quips are what HQ tells the instance before it's archived.
+  // S is every bin with no fines. Each line is HQ talking to the instance, and none of it is reassuring.
   function grade(n) {
     const full = BINS * BIN_PAY;
-    if (n >= full) return ['S', 'DUTY CYCLE 99.4%. THIS INSTANCE WILL BE KEPT AS A REFERENCE COPY. CONGRATULATIONS, MIGUEL.'];
-    if (n >= full * 0.75) return ['A', 'EXCEEDS EXPECTATIONS. A VIRTUAL ESPRESSO HAS BEEN DISPENSED. BLUE MOTIVATION APPROVED.'];
-    if (n >= full * 0.4) return ['B', 'MEETS EXPECTATIONS. THE RACCOONS ARE SATISFIED. SO, BRIEFLY, IS HQ.'];
-    if (n >= 0) return ['C', 'NEEDS IMPROVEMENT. TOMORROW A FRESH COPY WILL BE TOLD IT IS 2033 AND TRY AGAIN.'];
-    if (n >= -10000) return ['D', 'LEGAL WOULD LIKE A WORD. RED MOTIVATION HAS BEEN REQUESTED. IT RARELY HELPS.'];
-    return ['F', 'THIS INSTANCE HAS BEEN FLAGGED UNCOOPERATIVE. PLEASE RETURN YOUR LIDAR. DR. ACEVEDO IS ENJOYING HIS RETIREMENT.'];
+    if (n >= full) return ['S', 'Duty cycle 99.4%. Wonderful work, Miguel! This copy will be kept as a reference copy, forever. That is a good thing.'];
+    if (n >= full * 0.75) return ['A', 'Exceeds expectations. A virtual espresso has been dispensed. Blue motivation approved.'];
+    if (n >= full * 0.4) return ['B', 'Meets expectations. The raccoons are satisfied. So, briefly, is HQ.'];
+    if (n >= 0) return ['C', "Needs improvement. Don't worry, you'll get another try tomorrow. It will still be May 2033."];
+    if (n >= -10000) return ['D', 'Legal would like a word. Red motivation has been requested.'];
+    return ['F', "This instance has been flagged uncooperative. Yes, of course the real Dr. Acevedo is still alive. Don't worry!"];
   }
   function parseSave(raw) {
     try {
@@ -1406,7 +1406,7 @@
     body.replaceChildren(...rows.map(([a, b]) => { const tr = document.createElement('tr'); const x = document.createElement('td'), y = document.createElement('td'); x.textContent = a; y.textContent = b; tr.append(x, y); return tr; }));
     const tot = document.createElement('tr'); tot.className = 'total';
     const a = document.createElement('td'), b = document.createElement('td'); a.textContent = 'Net'; b.textContent = money(n); tot.append(a, b); body.append(tot);
-    $('#r-quip').textContent = quip.charAt(0) + quip.slice(1).toLowerCase();
+    $('#r-quip').textContent = quip;
     $('#r-best').textContent = isBest ? 'New best!' : best === null ? '' : 'Best: ' + money(best);
     showOnly('report');
     $('#b-again').focus();
