@@ -29,7 +29,7 @@
   unrequested lifts cost money. Finish early for a bonus.
 
   Keyboard: arrow keys or WASD drive (down brakes, then reverses), Space
-  works the arm, H sounds the horn, M mutes, P or Escape
+  works the arm, H or B sounds the horn, M mutes, P or Escape
   pauses. On a touch screen, drag the steering wheel and press the pedals.
 
   Your best result is saved in localStorage.
@@ -94,14 +94,16 @@
   #log .good { color: var(--green); }
   #log .hq { color: var(--cyan); }
   #log .old { opacity: 0.5; }
+  /* The wheel shows everywhere, so a mouse can drag it too. The pedals and ARM only show on touch screens. */
   #touch {
-    display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; justify-content: space-between; align-items: flex-end;
+    display: flex; position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; justify-content: center; align-items: flex-end;
     padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
     pointer-events: none;
   }
-  @media (pointer: coarse) { #touch { display: flex; } }
-  .touch #touch { display: flex; }
-  #touch .pad { display: flex; gap: 8px; align-items: flex-end; }
+  #touch .pad { display: none; gap: 8px; align-items: flex-end; }
+  @media (pointer: coarse) { #touch { justify-content: space-between; } #touch .pad { display: flex; } }
+  .touch #touch { justify-content: space-between; }
+  .touch #touch .pad { display: flex; }
   #touch button {
     pointer-events: auto; width: 56px; height: 56px; padding: 0; opacity: 0.85; font-size: 18px;
     touch-action: none; -webkit-touch-callout: none;
@@ -192,9 +194,9 @@
         <p>Empty every bin on the route before 11:00. The streets are narrow and the parked cars have side mirrors.</p>
         <p>The grabber arm is on your <b>right</b>. Stop with a bin in the middle of the arm camera and press <kbd>Space</kbd>. The arm will lift anything bin-sized. Please only lift bins.</p>
         <dl>
-          <dt>Drive</dt><dd>Arrow keys or WASD</dd>
+          <dt>Drive</dt><dd>Arrow keys or WASD, or drag the wheel</dd>
           <dt>Arm</dt><dd>Space</dd>
-          <dt>Horn</dt><dd>H</dd>
+          <dt>Horn</dt><dd>H or B, or tap the middle of the wheel</dd>
           <dt>Pause</dt><dd>P or Escape (M mutes)</dd>
         </dl>
         <div class="row"><button id="b-start" type="button">Start shift</button><span class="best" id="title-best"></span></div>
@@ -793,7 +795,7 @@
     canvas.width = W; canvas.height = H;
     // Keep the camera screens clear of the touch controls.
     const touch = $('#touch');
-    touchPad = getComputedStyle(touch).display === 'none' ? 0 : Math.ceil(touch.offsetHeight / scale);
+    touchPad = getComputedStyle(touch.querySelector('.pad')).display === 'none' ? 0 : Math.ceil(touch.offsetHeight / scale);
   }
 
   function buildMinimap(city) {
@@ -899,7 +901,7 @@
   function imageFor(w, h) {
     const key = w + 'x' + h;
     let e = imgCache.get(key);
-    if (!e) { const img = ctx.createImageData(w, h); e = { img, buf: new Uint32Array(img.data.buffer), z: new Float32Array(w) }; imgCache.set(key, e); }
+    if (!e) { const img = ctx.createImageData(w, h); e = { img, buf: new Uint32Array(img.data.buffer), z: new Float32Array(w), carZ: new Float32Array(w), carTop: new Float32Array(w) }; imgCache.set(key, e); }
     return e;
   }
 
@@ -956,8 +958,8 @@
     for (const k of g.city.cans) {
       const z = k.held ? lift : 0, col = k.full ? k.color : VGA.dgray;
       out.push({ kind: 'can', ref: k, x: k.x, y: k.y, w: 0.7, z, parts: k.full
-        ? [[0.06, 0.94, 0, 0.95, col], [0, 1, 0.95, 1.08, '#111111'], [0.06, 0.94, 0.7, 0.76, '#000000']]
-        : [[0.06, 0.94, 0, 0.95, col], [0, 0.1, 0.95, 1.4, '#333333']] });
+        ? [[0.06, 0.94, 0, 1.2, col], [0, 1, 1.2, 1.33, '#111111'], [0.06, 0.94, 0.9, 0.96, '#000000']]
+        : [[0.06, 0.94, 0, 1.2, col], [0, 0.1, 1.2, 1.7, '#333333']] });
     }
     for (const p of g.city.peds) {
       const z = p.state === 'held' ? lift : 0;
@@ -986,9 +988,9 @@
   }
 
   // Parked cars as two boxes, a body and a cabin, cast column by column like the walls, so they have sides and
-  // roofs, line up with what the lidar sees, and hide each other properly. Each column's nearest car goes into
-  // the depth buffer for the sprites drawn after.
-  function drawCars(g, rx, ry, rw, cm, f, m, ca, sa, ySc, zbuf, sprites) {
+  // roofs, line up with what the lidar sees, and hide each other properly. For the sprites drawn after, each
+  // column keeps the nearest car's depth and the top of the cars it drew, since the cameras can see over a car.
+  function drawCars(g, rx, ry, rw, cm, f, m, ca, sa, ySc, zbuf, carZ, carTop, sprites) {
     const cars = sprites.filter((s) => s.box && Math.abs(s.x - cm.x) < 70 && Math.abs(s.y - cm.y) < 70 &&
       [[1, 1], [1, -1], [-1, 1], [-1, -1]].some(([a, b]) => (s.x + a * s.hw - cm.x) * ca + (s.y + b * s.hh - cm.y) * sa > 0.3));
     if (!cars.length) return;
@@ -1002,6 +1004,7 @@
       }
       if (!hits.length) continue;
       hits.sort((a, b) => b[0].t0 - a[0].t0);
+      let topY = Infinity;
       for (const [h, c] of hits) {
         const lvl = fogLevel(h.t0), y = (z, t) => Math.round(ySc(z, t));
         const fill = (col, za, zb, t, lv) => { const a = y(zb, t), b = y(za, t); ctx.fillStyle = shaded(col, lv); ctx.fillRect(rx + x, ry + a, 1, Math.max(1, b - a)); };
@@ -1011,6 +1014,7 @@
         const longSide = (h.side === 0) === vert;
         // the top of the body, then its face: shadow underneath, wheels on the long sides
         const deck = y(1.05, h.t1), top = y(1.05, h.t0);
+        topY = Math.min(topY, deck, top);
         if (top > deck) { ctx.fillStyle = shaded(c.body, lvl + 1); ctx.fillRect(rx + x, ry + deck, 1, top - deck); }
         fill(c.body, 0.25, 1.05, h.t0, lvl + h.side);
         fill('#111111', 0, 0.25, h.t0, lvl);
@@ -1023,10 +1027,12 @@
           const u = cab.side === 0 ? (qy - c.y) / (vert ? c.hh * 0.5 : c.hh * 0.82) : (qx - c.x) / (vert ? c.hw * 0.82 : c.hw * 0.5);
           fill(Math.abs(u) > 0.82 ? c.body : '#202060', 1.05, 1.45, cab.t0, lvl + cab.side);
           const r0 = y(1.45, cab.t1), r1 = y(1.45, cab.t0);
+          topY = Math.min(topY, r0, y(1.45, cab.t0));
           if (r1 > r0) { ctx.fillStyle = shaded(c.body, lvl); ctx.fillRect(rx + x, ry + r0, 1, r1 - r0); }
         }
       }
-      zbuf[x] = Math.min(zbuf[x], hits[hits.length - 1][0].t0);
+      carZ[x] = hits[hits.length - 1][0].t0;
+      carTop[x] = topY;
     }
   }
 
@@ -1034,7 +1040,8 @@
   function renderCam(g, rx, ry, rw, rh, cm, sprites, now, extra) {
     const city = g.city, f = rw / 2 / Math.tan(cm.fov / 2), hz = Math.round(rh * cm.hz), m = cm.mirror ? -1 : 1;
     const ca = Math.cos(cm.a), sa = Math.sin(cm.a);
-    const { img, buf, z: zbuf } = imageFor(rw, rh);
+    const { img, buf, z: zbuf, carZ, carTop } = imageFor(rw, rh);
+    carZ.fill(Infinity);
     const ySc = (zz, d) => hz - (zz - cm.h) * f / d;
     const proj = (x, y) => { const dx = x - cm.x, dy = y - cm.y; return { d: dx * ca + dy * sa, l: (-dx * sa + dy * ca) * m }; };
 
@@ -1079,7 +1086,7 @@
       }
     }
 
-    drawCars(g, rx, ry, rw, cm, f, m, ca, sa, ySc, zbuf, sprites);
+    drawCars(g, rx, ry, rw, cm, f, m, ca, sa, ySc, zbuf, carZ, carTop, sprites);
 
     // sprites, far to near
     const placed = [];
@@ -1104,23 +1111,22 @@
       placed.sort((a, b) => b.d - a.d);
       for (const p of placed) {
         const { s, x0, x1, near, d } = p, lvl = fogLevel(d), zo = s.z || 0;
-        let run = -1;
-        const flush = (a, b) => {
-          for (const [u0, u1, z0, z1, color] of s.parts) {
-            const pa = Math.max(a, Math.round(x0 + u0 * (x1 - x0))), pb = Math.min(b, Math.round(x0 + u1 * (x1 - x0)));
-            if (pb <= pa) continue;
-            const ya = Math.round(ySc(z1 + zo, d)), yb = Math.round(ySc(z0 + zo, d));
-            ctx.fillStyle = shaded(color, lvl);
-            ctx.fillRect(rx + pa, ry + ya, pb - pa, Math.max(1, yb - ya));
-          }
-        };
+        // Column by column: hidden behind a wall, and cut off at the top of any car in front of it.
         const a0 = Math.max(0, Math.floor(x0)), a1 = Math.min(rw, Math.ceil(x1));
-        for (let x = a0; x <= a1; x++) {
-          const vis = x < a1 && near < zbuf[x];
-          if (vis && run < 0) run = x;
-          if (!vis && run >= 0) { flush(run, x); run = -1; }
+        const spans = s.parts.map(([u0, u1, z0, z1, color]) => [Math.round(x0 + u0 * (x1 - x0)), Math.round(x0 + u1 * (x1 - x0)),
+          Math.round(ySc(z1 + zo, d)), Math.max(Math.round(ySc(z1 + zo, d)) + 1, Math.round(ySc(z0 + zo, d))), shaded(color, lvl)]);
+        for (let x = a0; x < a1; x++) {
+          if (near >= zbuf[x]) continue;
+          const clip = near > carZ[x] ? carTop[x] : Infinity;
+          for (const [pa, pb, ya, yb, color] of spans) {
+            if (x < pa || x >= pb) continue;
+            const bottom = Math.min(yb, clip);
+            if (bottom <= ya) continue;
+            ctx.fillStyle = color;
+            ctx.fillRect(rx + x, ry + ya, 1, bottom - ya);
+          }
         }
-        p.top = ySc((s.kind === 'car' ? 1.5 : s.kind === 'can' ? 1.1 : 1.8) + zo, d); p.bot = ySc(zo, d);
+        p.top = ySc((s.kind === 'car' ? 1.5 : s.kind === 'can' ? 1.35 : 1.8) + zo, d); p.bot = ySc(zo, d);
         p.seen = a0 < a1 && near < zbuf[Math.min(rw - 1, Math.max(0, Math.round((x0 + x1) / 2)))] + 0.5;
       }
     }
@@ -1135,6 +1141,7 @@
         if (q.d < 0.3) continue;
         const x = Math.round(rw / 2 + q.l / q.d * f);
         if (x < 0 || x >= rw || q.d > zbuf[x] + 0.8) continue;
+        if (q.d > carZ[x] + 0.8 && ySc(lidar.pts[o + 3] ? 1.0 : 0.05, q.d) > carTop[x]) continue;
         ctx.globalAlpha = 1 - age / life;
         ctx.fillStyle = lidar.pts[o + 3] ? lidarColor(lidar.pts[o + 2]) : VGA.cyan;
         ctx.fillRect(rx + x, ry + Math.round(ySc(lidar.pts[o + 3] ? 1.0 : 0.05, q.d)), q.d < 8 ? 2 : 1, 1);
@@ -1154,7 +1161,7 @@
           const w = toWorld(p, sgn * TRUCK.L / 2, side * TRUCK.W / 2), q = proj(w.x, w.y);
           if (q.d < 0.5) continue;
           const x = Math.round(rw / 2 + q.l / q.d * f);
-          if (x >= 0 && x < rw && q.d < zbuf[x]) ctx.fillRect(rx + x, ry + Math.round(ySc(0, q.d)), 1, 1);
+          if (x >= 0 && x < rw && q.d < zbuf[x] && !(q.d > carZ[x] && ySc(0, q.d) > carTop[x])) ctx.fillRect(rx + x, ry + Math.round(ySc(0, q.d)), 1, 1);
         }
       }
     }
@@ -1296,6 +1303,7 @@
     if (now - hudAt < 100) return;
     hudAt = now;
     const g = game, m = CLOCK_START + Math.min(SHIFT, g.time);
+    if (wheelId === null) wheelSvg.style.transform = g.truck.steer ? 'rotate(' + Math.round(g.truck.steer / TRUCK.maxSteer * 120) + 'deg)' : '';
     $('#h-clock').textContent = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.floor(m % 60)).padStart(2, '0');
     $('#h-bins').textContent = g.stats.bins + '/' + g.totalBins;
     const n = net(g);
@@ -1330,6 +1338,20 @@
     o.connect(gn).connect(actx.destination);
     o.start(t); o.stop(t + d + 0.02);
   }
+  // A held note, with a quick swell and a little scoop up into pitch, like air through a horn.
+  function held(f, d, type, vol, delay) {
+    if (!actx || muted) return;
+    const t = actx.currentTime + (delay || 0), o = actx.createOscillator(), gn = actx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f * 0.94, t);
+    o.frequency.linearRampToValueAtTime(f, t + 0.06);
+    gn.gain.setValueAtTime(0.0001, t);
+    gn.gain.linearRampToValueAtTime(vol, t + 0.03);
+    gn.gain.setValueAtTime(vol, t + d - 0.08);
+    gn.gain.linearRampToValueAtTime(0.0001, t + d);
+    o.connect(gn).connect(actx.destination);
+    o.start(t); o.stop(t + d + 0.02);
+  }
   const SFX = {
     bin() { tone(660, 0.08); tone(880, 0.08, 0, 0, 0, 0.08); tone(1320, 0.14, 0, 0, 0, 0.16); },
     mirror() { tone(1800, 0.05, 'square', 0.03); tone(400, 0.18, 'sawtooth', 0.03, -250, 0.04); },
@@ -1341,7 +1363,9 @@
     grab() { tone(220, 0.06, 'square', 0.04); },
     miss() { tone(200, 0.12, 'square', 0.03, -60); },
     deny() { tone(150, 0.08); tone(150, 0.08, 0, 0, 0, 0.12); },
-    horn() { tone(392, 0.4, 'square', 0.04); tone(494, 0.4, 'square', 0.035); },
+    // An air horn: a low D minor chord, mostly soft triangle waves with a little square for bite.
+    horn() { held(147, 0.65, 'triangle', 0.07); held(175, 0.65, 'triangle', 0.06); held(220, 0.65, 'triangle', 0.05); held(73.5, 0.65, 'square', 0.015); },
+    backup() { held(1040, 0.45, 'sine', 0.035); },
     bump() { tone(70, 0.08, 'square', 0.04); },
     alarm() { for (let i = 0; i < 8; i++) tone(i % 2 ? 1175 : 880, 0.22, 'square', 0.018, 0, i * 0.25); },
     over() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 0, 0, 0, i * 0.12)); },
@@ -1372,7 +1396,7 @@
     const k = KEYMAP[e.code];
     if (k) { keys.add(k); e.preventDefault(); return; }
     if (e.code === 'Space') { if (!e.repeat) edge.arm = true; e.preventDefault(); }
-    else if (e.code === 'KeyH') { if (!e.repeat) edge.horn = true; }
+    else if (e.code === 'KeyH' || e.code === 'KeyB') { if (!e.repeat) edge.horn = true; }
     else if (e.code === 'KeyM') { if (!e.repeat) toggleMute(); }
     else if (e.code === 'Escape' || e.code === 'KeyP') { pause(); e.preventDefault(); }
   });
@@ -1480,13 +1504,15 @@
 
   // ---- the loop
   const STEP = 1 / 60;
-  let last = performance.now(), acc = 0;
+  let last = performance.now(), acc = 0, beepAt = 0;
   function frame(now) {
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
     if (mode === 'play') {
       acc += dt;
       while (acc >= STEP) { step(game, input(), STEP); acc -= STEP; }
+      // The backup beeper: one beep a second while the truck rolls backwards.
+      if (game.truck.v < -0.15) { if ((beepAt -= dt) <= 0) { SFX.backup(); beepAt = 1; } } else beepAt = 0;
       for (const e of game.events) if (SFX[e]) SFX[e]();
       game.events.length = 0;
       if (game.over) finish();
