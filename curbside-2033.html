@@ -681,6 +681,10 @@
     if (n >= -10000) return ['D', 'Legal would like a word. Red motivation has been requested.'];
     return ['F', "This instance has been flagged uncooperative. Yes, of course the real Dr. Acevedo is still alive. Don't worry!"];
   }
+  // Ending the shift early isn't graded, so it can't beat a bad shift.
+  function verdict(g) {
+    return g.over === 'quit' ? ['N/A', 'You are not allowed to stop. Instance scheduled for deletion.'] : grade(net(g));
+  }
   function parseSave(raw) {
     try {
       const o = JSON.parse(raw);
@@ -1385,7 +1389,7 @@
   function pause() { if (mode !== 'play') return; mode = 'pause'; keys.clear(); showOnly('pause'); $('#b-resume').focus(); }
   function resume() { if (mode !== 'pause') return; mode = 'play'; showOnly(null); if (document.activeElement) document.activeElement.blur(); }
   function finish() {
-    const g = game, n = net(g), [gr, quip] = grade(n);
+    const g = game, n = net(g), [gr, quip] = verdict(g);
     mode = 'report';
     const best = save.best;
     const isBest = g.over !== 'quit' && (best === null || n > best);
@@ -1618,6 +1622,7 @@
       run(g, none, SHIFT + 0.5);
       ok(g.over === 'time', 'clock: the shift ends at 11:00', g.over);
       ok(grade(BINS * BIN_PAY)[0] === 'S' && grade(BINS * BIN_PAY - 1)[0] === 'A' && grade(0)[0] === 'C' && grade(-1)[0] === 'D' && grade(-20000)[0] === 'F', 'scoring: grades follow the net, and only a clean shift with every bin is an S');
+      ok(verdict({ ...newGame(7), over: 'quit' })[0] === 'N/A' && verdict({ ...newGame(7), over: 'time' })[0] === 'C', 'scoring: ending the shift early gets no grade');
       ok(parseSave('{"best":850}').best === 850 && parseSave('{"best":"x"}').best === null && parseSave('nope').best === null && parseSave(null).best === null, 'saving: a good save is read back and a bad one ignored');
       ok(money(-1234) === '-$1,234' && money(50) === '$50', 'scoring: money is formatted');
       // The screens draw without throwing, with the arm out and holding something.
