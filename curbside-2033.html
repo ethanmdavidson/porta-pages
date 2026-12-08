@@ -949,10 +949,8 @@
     const lift = arm.phase === 'lift' ? arm.t * 3 : arm.phase === 'back' ? (1 - arm.t) * 3 : 0;
     for (const c of g.city.cars) {
       const flash = c.alarm > 0 && (now / 200 | 0) % 2, body = flash ? VGA.yellow : c.color;
-      out.push({ kind: 'car', ref: c, box: true, x: c.x, y: c.y, hw: c.hw, hh: c.hh, parts: [
-        [0.08, 0.28, 0, 0.38, '#111111'], [0.72, 0.92, 0, 0.38, '#111111'],
-        [0, 1, 0.25, 1.05, body], [0.16, 0.84, 1.05, 1.5, body], [0.22, 0.78, 1.08, 1.44, '#101040'],
-      ] });
+      // Cars are drawn as boxes by drawCars; this entry is only for the detector's box around them.
+      out.push({ kind: 'car', ref: c, box: true, x: c.x, y: c.y, hw: c.hw, hh: c.hh, body, parts: [] });
       for (const m of c.mirrors) if (!m.hit) out.push({ kind: 'mirror', x: m.x, y: m.y, w: 0.24, parts: [[0, 1, 0.95, 1.15, c.color], [0.2, 0.8, 0.98, 1.12, '#000000']] });
     }
     for (const k of g.city.cans) {
@@ -971,6 +969,65 @@
       ] });
     }
     return out;
+  }
+
+  // A ray against a box on the ground: where it goes in and comes out, and which face it went in through.
+  function rayThroughBox(ox, oy, dx, dy, cx, cy, hw, hh) {
+    let t0 = -Infinity, t1 = Infinity, side = 0;
+    for (const [o, d, c, h, ax] of [[ox, dx, cx, hw, 0], [oy, dy, cy, hh, 1]]) {
+      if (Math.abs(d) < 1e-12) { if (Math.abs(o - c) > h) return null; continue; }
+      let a = (c - h - o) / d, b = (c + h - o) / d;
+      if (a > b) [a, b] = [b, a];
+      if (a > t0) { t0 = a; side = ax; }
+      t1 = Math.min(t1, b);
+      if (t0 > t1) return null;
+    }
+    return t0 > 0.3 ? { t0, t1, side } : null;
+  }
+
+  // Parked cars as two boxes, a body and a cabin, cast column by column like the walls, so they have sides and
+  // roofs, line up with what the lidar sees, and hide each other properly. Each column's nearest car goes into
+  // the depth buffer for the sprites drawn after.
+  function drawCars(g, rx, ry, rw, cm, f, m, ca, sa, ySc, zbuf, sprites) {
+    const cars = sprites.filter((s) => s.box && Math.abs(s.x - cm.x) < 70 && Math.abs(s.y - cm.y) < 70 &&
+      [[1, 1], [1, -1], [-1, 1], [-1, -1]].some(([a, b]) => (s.x + a * s.hw - cm.x) * ca + (s.y + b * s.hh - cm.y) * sa > 0.3));
+    if (!cars.length) return;
+    const hits = [];
+    for (let x = 0; x < rw; x++) {
+      const l = (x - rw / 2 + 0.5) / f * m, dx = ca - sa * l, dy = sa + ca * l;
+      hits.length = 0;
+      for (const c of cars) {
+        const h = rayThroughBox(cm.x, cm.y, dx, dy, c.x, c.y, c.hw, c.hh);
+        if (h && h.t0 < zbuf[x]) hits.push([h, c]);
+      }
+      if (!hits.length) continue;
+      hits.sort((a, b) => b[0].t0 - a[0].t0);
+      for (const [h, c] of hits) {
+        const lvl = fogLevel(h.t0), y = (z, t) => Math.round(ySc(z, t));
+        const fill = (col, za, zb, t, lv) => { const a = y(zb, t), b = y(za, t); ctx.fillStyle = shaded(col, lv); ctx.fillRect(rx + x, ry + a, 1, Math.max(1, b - a)); };
+        // where along the face the ray went in, 0 to 1, and whether that's one of the long sides
+        const px = cm.x + dx * h.t0, py = cm.y + dy * h.t0, vert = c.hh > c.hw;
+        const along = vert ? (py - c.y + c.hh) / (2 * c.hh) : (px - c.x + c.hw) / (2 * c.hw);
+        const longSide = (h.side === 0) === vert;
+        // the top of the body, then its face: shadow underneath, wheels on the long sides
+        const deck = y(1.05, h.t1), top = y(1.05, h.t0);
+        if (top > deck) { ctx.fillStyle = shaded(c.body, lvl + 1); ctx.fillRect(rx + x, ry + deck, 1, top - deck); }
+        fill(c.body, 0.25, 1.05, h.t0, lvl + h.side);
+        fill('#111111', 0, 0.25, h.t0, lvl);
+        if (longSide && ((along > 0.12 && along < 0.3) || (along > 0.7 && along < 0.88))) fill('#000000', 0, 0.42, h.t0, 0);
+        fill('#000000', 0.62, 0.7, h.t0, 0);   // a crease along the body
+        // the cabin, a smaller box on top: glass all round with pillars at the corners, and a roof
+        const cab = rayThroughBox(cm.x, cm.y, dx, dy, c.x, c.y, vert ? c.hw * 0.82 : c.hw * 0.5, vert ? c.hh * 0.5 : c.hh * 0.82);
+        if (cab) {
+          const qx = cm.x + dx * cab.t0, qy = cm.y + dy * cab.t0;
+          const u = cab.side === 0 ? (qy - c.y) / (vert ? c.hh * 0.5 : c.hh * 0.82) : (qx - c.x) / (vert ? c.hw * 0.82 : c.hw * 0.5);
+          fill(Math.abs(u) > 0.82 ? c.body : '#202060', 1.05, 1.45, cab.t0, lvl + cab.side);
+          const r0 = y(1.45, cab.t1), r1 = y(1.45, cab.t0);
+          if (r1 > r0) { ctx.fillStyle = shaded(c.body, lvl); ctx.fillRect(rx + x, ry + r0, 1, r1 - r0); }
+        }
+      }
+      zbuf[x] = Math.min(zbuf[x], hits[hits.length - 1][0].t0);
+    }
   }
 
   // Draws one camera's picture into a rectangle of the canvas.
@@ -1022,16 +1079,15 @@
       }
     }
 
+    drawCars(g, rx, ry, rw, cm, f, m, ca, sa, ySc, zbuf, sprites);
+
     // sprites, far to near
     const placed = [];
     {
       for (const s of sprites) {
         let x0, x1, near, d;
         if (s.box) {
-          // Only the face nearest the camera: the two closest corners. Using all four let the far end of a car
-          // seen side-on spill over the car parked next to it.
-          const pts = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => proj(s.x + a * s.hw, s.y + b * s.hh))
-            .filter((q) => q.d > 0.25).sort((a, b) => a.d - b.d).slice(0, 2);
+          const pts = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => proj(s.x + a * s.hw, s.y + b * s.hh)).filter((q) => q.d > 0.25);
           if (pts.length < 2) continue;
           const xs = pts.map((q) => rw / 2 + q.l / q.d * f);
           x0 = Math.min(...xs); x1 = Math.max(...xs);
