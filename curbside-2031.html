@@ -7,14 +7,21 @@
   at 10:00, without clipping the side mirrors of the cars parked along the
   narrow streets.
 
-  You see the street the way the truck does: a camera picture with the
-  lidar's returns and the object detector's boxes laid over it. Press V to
-  switch between the fused view, the lidar on its own and the camera on its
-  own. The lidar sees curbs, so CLR in the top bar is how much room you
-  have to your left and right.
+  You see the street the way the truck does, on its screens: the forward
+  camera, a rear camera, a camera over the grabber arm, and the lidar from
+  above. The lidar's returns and the object detector's boxes are laid over
+  the camera pictures. Press V to switch between the fused view, the lidar
+  on its own, the cameras on their own, and an overhead view. The lidar
+  sees curbs, so CLR in the top bar is how much room you have to your left
+  and right.
 
-  The grabber arm is on the right side of the truck. Pull up with a bin on
-  your right, stop, and press Space: the arm reaches out, lifts the bin
+  The world is flat: driving and collisions all happen in a 2D plane. The
+  cameras draw it like an early-90s shooter, with ray-cast walls and flat
+  sprites for cars, people and bins.
+
+  The grabber arm is on the right side of the truck, behind the hazard
+  stripes. Pull up with a bin on your right (centred in the arm camera),
+  stop, and press Space: the arm reaches out, lifts the bin
   into the hopper and puts it back. It works on anything about bin-sized
   within reach. It is not supposed to be used on pedestrians.
 
@@ -23,7 +30,7 @@
 
   Keyboard: arrow keys or WASD drive (down brakes, then reverses), Space
   works the arm, H sounds the horn, V switches views, M mutes, P or Escape
-  pauses. On a touch screen, use the buttons at the bottom.
+  pauses. On a touch screen, drag the steering wheel and press the pedals.
 
   Your best result is saved in localStorage.
 
@@ -81,6 +88,8 @@
     max-width: min(34rem, calc(100% - 90px)); font-size: 12px; line-height: 1.3; pointer-events: none;
   }
   #log li { background: rgba(0, 0, 0, 0.7); padding: 0 4px; margin-bottom: 1px; width: fit-content; }
+  /* Wide screens put the rear camera top centre, so keep the log to the left third. */
+  @media (min-aspect-ratio: 1/1) { #log { max-width: min(34rem, calc(33% - 12px)); } }
   #log .bad { color: var(--red); }
   #log .good { color: var(--green); }
   #log .hq { color: var(--cyan); }
@@ -181,12 +190,12 @@
         <h1>Curbside 2031</h1>
         <p class="sub">Binwise Autonomy route simulator v31.4.2</p>
         <p>You are UNIT 07, a self-driving garbage truck. Empty every bin on the route before 10:00. The streets are narrow and the parked cars have side mirrors.</p>
-        <p>The grabber arm is on your <b>right</b>. Stop with a bin on your right and press <kbd>Space</kbd>. The arm will lift anything bin-sized. Please only lift bins.</p>
+        <p>The grabber arm is on your <b>right</b>. Stop with a bin in the middle of the arm camera and press <kbd>Space</kbd>. The arm will lift anything bin-sized. Please only lift bins.</p>
         <dl>
           <dt>Drive</dt><dd>Arrow keys or WASD</dd>
           <dt>Arm</dt><dd>Space</dd>
           <dt>Horn</dt><dd>H</dd>
-          <dt>View</dt><dd>V: fusion, lidar, camera</dd>
+          <dt>View</dt><dd>V: fusion, lidar, cameras, overhead</dd>
           <dt>Pause</dt><dd>P or Escape (M mutes)</dd>
         </dl>
         <div class="row"><button id="b-start" type="button">Start shift</button><span class="best" id="title-best"></span></div>
@@ -755,9 +764,9 @@
   // ---------------------------------------------------------------- the page
   const $ = (s) => document.querySelector(s);
   const canvas = $('#view'), ctx = canvas.getContext('2d');
-  const VIEWS = ['FUSION', 'LIDAR', 'CAMERA'];
+  const VIEWS = ['FUSION', 'LIDAR', 'CAMERA', 'OVERHEAD'];
   let view = 0, mode = 'title', game = newGame(randomSeed()), save = loadSave();
-  let W = 320, H = 200, ppm = 5, cam = { x: game.truck.x, y: game.truck.y };
+  let W = 320, H = 200, ppm = 5, touchPad = 0, cam = { x: game.truck.x, y: game.truck.y };
   let minimap = null, testing = false;
   const lidar = { ang: 0, pts: new Float32Array(LIDAR.perRev * 2 * 5), head: 0, carry: 0, clear: { l: Infinity, r: Infinity } };
 
@@ -769,6 +778,9 @@
     W = Math.max(80, Math.floor(r.width / scale)); H = Math.max(80, Math.floor(r.height / scale));
     canvas.width = W; canvas.height = H;
     ppm = Math.min(W, H) / 34;
+    // Keep the camera screens clear of the touch controls.
+    const touch = $('#touch');
+    touchPad = getComputedStyle(touch).display === 'none' ? 0 : Math.ceil(touch.offsetHeight / scale);
   }
 
   function buildMinimap(city) {
@@ -821,7 +833,14 @@
 
   // ---- drawing
   function render(now) {
-    const g = game, tr = g.truck, city = g.city, v = VIEWS[view];
+    const v = VIEWS[view];
+    if (v === 'OVERHEAD') renderOverhead(now); else renderCockpit(now, v);
+    drawCorner(now, v);
+  }
+
+  // The view from above: the whole street around the truck, with lidar and detections laid over it.
+  function renderOverhead(now) {
+    const g = game, tr = g.truck, city = g.city, v = 'FUSION';
     const sx = (x) => Math.round((x - cam.x) * ppm + W / 2), sy = (y) => Math.round((y - cam.y) * ppm + H / 2);
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
 
@@ -903,8 +922,10 @@
     if (v !== 'LIDAR') drawDetections(g, sx, sy, now);
     for (const f of g.floats) { const s = f.text; drawText(ctx, s, sx(f.x) - textWidth(s) / 2, sy(f.y) - 8, f.color, 'rgba(0,0,0,0.6)'); }
     drawBinPointer(g, sx, sy, now);
+  }
 
-    // corner read-outs
+  function drawCorner(now, v) {
+    const city = game.city, tr = game.truck;
     if (minimap) {
       const mx = W - city.w - 3, my = 3;
       ctx.drawImage(minimap, mx, my);
@@ -912,7 +933,7 @@
       if ((now / 250 | 0) % 2) { ctx.fillStyle = VGA.yellow; ctx.fillRect(mx + Math.floor(tr.x / T) - 1, my + Math.floor(tr.y / T) - 1, 2, 2); }
       ctx.strokeStyle = VGA.lgray; ctx.lineWidth = 1; ctx.strokeRect(mx - 0.5, my - 0.5, city.w + 1, city.h + 1);
     }
-    const label = v === 'FUSION' ? 'FUSION CAM+LIDAR' : v === 'LIDAR' ? 'LIDAR ONLY 600 PTS/REV' : 'CAM 1-6 SURROUND';
+    const label = v === 'FUSION' ? 'FUSION CAM+LIDAR' : v === 'LIDAR' ? 'LIDAR ONLY' : v === 'CAMERA' ? 'CAMERAS ONLY' : 'OVERHEAD';
     const ly = (minimap ? city.h + 8 : 3);
     drawText(ctx, label, W - textWidth(label) - 3, ly, VGA.lcyan, 'rgba(0,0,0,0.6)');
     if ((now / 600 | 0) % 2) drawText(ctx, 'REC', W - 15, ly + 8, VGA.lred, 'rgba(0,0,0,0.6)');
@@ -1015,6 +1036,364 @@
     }
     const s = 'BIN ' + Math.round(bd) + 'M';
     drawText(ctx, s, clamp(px - textWidth(s) / 2, 2, W - textWidth(s) - 2), clamp(py + (Math.sin(ang) > 0 ? -9 : 5), 2, H - 8), VGA.yellow, 'rgba(0,0,0,0.6)');
+  }
+
+  // ---------------------------------------------------------------- first-person cameras
+  // The game itself stays flat: movement and collisions are all in the 2D plane. The cameras draw that plane
+  // the way early-90s shooters did: walls by casting one ray per column through the tile map, the ground by
+  // casting each row, and cars, people and bins as flat sprites that always face the camera.
+  const FACADES = [VGA.brown, VGA.lblue, VGA.magenta, VGA.cyan, VGA.red, VGA.green];
+  const FOG = [1, 0.84, 0.68, 0.54, 0.42];
+  const fogLevel = (d) => (d < 10 ? 0 : d < 20 ? 1 : d < 32 ? 2 : d < 46 ? 3 : 4);
+  const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const shadeCss = {};
+  function shaded(hex, lvl) {
+    const key = hex + lvl;
+    if (!shadeCss[key]) { const [r, g, b] = rgbOf(hex), k = FOG[Math.min(4, lvl)]; shadeCss[key] = 'rgb(' + (r * k | 0) + ',' + (g * k | 0) + ',' + (b * k | 0) + ')'; }
+    return shadeCss[key];
+  }
+  // Ground colours as 32-bit pixels (little-endian ABGR, which is every browser in practice), one per fog level.
+  function px32(hex, k) { const [r, g, b] = rgbOf(hex); return (255 << 24 | (b * k) << 16 | (g * k) << 8 | (r * k)) >>> 0; }
+  const ground = (hex) => FOG.map((k) => px32(hex, k));
+  const G_ROAD = ground('#4a4a4a'), G_SIDE = ground(VGA.lgray), G_CURB = ground('#777777'), G_LANE = ground(VGA.yellow);
+  const G_PARK = ground('#005500'), G_DARK = ground('#222222'), G_BLACK = px32('#000000', 1);
+  const SKY = [px32(VGA.blue, 1), px32('#2a2ad4', 1), px32(VGA.lblue, 1), px32('#80aaff', 1), px32(VGA.lcyan, 1)];
+
+  const imgCache = new Map();
+  function imageFor(w, h) {
+    const key = w + 'x' + h;
+    let e = imgCache.get(key);
+    if (!e) { const img = ctx.createImageData(w, h); e = { img, buf: new Uint32Array(img.data.buffer), z: new Float32Array(w) }; imgCache.set(key, e); }
+    return e;
+  }
+
+  function groundAt(city, x, y, lvl) {
+    const tx = Math.floor(x / T), ty = Math.floor(y / T), k = tileAt(city, tx, ty);
+    if (k === ROAD) {
+      if (!isCrossing(city, tx, ty)) {
+        const fx = x - tx * T, fy = y - ty * T, ax = city.ax, ay = city.ay;
+        const dashX = ((fy % T) + T) % T, dashY = ((fx % T) + T) % T;
+        if (ax[tx] === 'R' && ((ax[tx + 1] === 'R' && fx > T - 0.12) || (ax[tx - 1] === 'R' && fx < 0.12)) && dashX > 1 && dashX < 3) return G_LANE[lvl];
+        if (ay[ty] === 'R' && ((ay[ty + 1] === 'R' && fy > T - 0.12) || (ay[ty - 1] === 'R' && fy < 0.12)) && dashY > 1 && dashY < 3) return G_LANE[lvl];
+      }
+      return G_ROAD[lvl];
+    }
+    if (k === SIDE) {
+      const fx = x - tx * T, fy = y - ty * T;
+      if ((fx < 0.3 && tileAt(city, tx - 1, ty) === ROAD) || (fx > T - 0.3 && tileAt(city, tx + 1, ty) === ROAD) ||
+          (fy < 0.3 && tileAt(city, tx, ty - 1) === ROAD) || (fy > T - 0.3 && tileAt(city, tx, ty + 1) === ROAD)) return G_CURB[lvl];
+      return G_SIDE[lvl];
+    }
+    return isEdge(city, tx, ty) ? G_PARK[lvl] : G_DARK[lvl];
+  }
+  function isEdge(city, tx, ty) { return tx < 0 || ty < 0 || tx >= city.w || ty >= city.h || city.ax[tx] === 'B' || city.ay[ty] === 'B'; }
+
+  // One ray through the tile map. The ray's forward component is 1, so t is the depth straight ahead.
+  function castWall(city, ox, oy, dx, dy, max) {
+    let tx = Math.floor(ox / T), ty = Math.floor(oy / T);
+    const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    const ddx = dx ? Math.abs(T / dx) : Infinity, ddy = dy ? Math.abs(T / dy) : Infinity;
+    let mx = dx > 0 ? ((tx + 1) * T - ox) / dx : dx < 0 ? (tx * T - ox) / dx : Infinity;
+    let my = dy > 0 ? ((ty + 1) * T - oy) / dy : dy < 0 ? (ty * T - oy) / dy : Infinity;
+    for (;;) {
+      let t, side;
+      if (mx < my) { tx += sx; t = mx; mx += ddx; side = 0; } else { ty += sy; t = my; my += ddy; side = 1; }
+      if (t > max) return null;
+      if (tileAt(city, tx, ty) === BLDG) {
+        const hx = ox + dx * t, hy = oy + dy * t;
+        const u = side ? hx / T - Math.floor(hx / T) : hy / T - Math.floor(hy / T);
+        return { t, side, tx, ty, u };
+      }
+    }
+  }
+
+  // Everything that's drawn as a sprite, with its parts as [u0, u1, z0, z1, colour] across its width and up its height.
+  function spritesFor(g, now) {
+    const out = [], arm = g.arm;
+    const lift = arm.phase === 'lift' ? arm.t * 3 : arm.phase === 'back' ? (1 - arm.t) * 3 : 0;
+    for (const c of g.city.cars) {
+      const flash = c.alarm > 0 && (now / 200 | 0) % 2, body = flash ? VGA.yellow : c.color;
+      out.push({ kind: 'car', ref: c, box: true, x: c.x, y: c.y, hw: c.hw, hh: c.hh, parts: [
+        [0.08, 0.28, 0, 0.38, '#111111'], [0.72, 0.92, 0, 0.38, '#111111'],
+        [0, 1, 0.25, 1.05, body], [0.16, 0.84, 1.05, 1.5, body], [0.22, 0.78, 1.08, 1.44, '#101040'],
+      ] });
+      for (const m of c.mirrors) if (!m.hit) out.push({ kind: 'mirror', x: m.x, y: m.y, w: 0.24, parts: [[0, 1, 0.95, 1.15, c.color], [0.2, 0.8, 0.98, 1.12, '#000000']] });
+    }
+    for (const k of g.city.cans) {
+      const z = k.held ? lift : 0, col = k.full ? k.color : VGA.dgray;
+      out.push({ kind: 'can', ref: k, x: k.x, y: k.y, w: 0.7, z, parts: k.full
+        ? [[0.06, 0.94, 0, 0.95, col], [0, 1, 0.95, 1.08, '#111111'], [0.06, 0.94, 0.7, 0.76, '#000000']]
+        : [[0.06, 0.94, 0, 0.95, col], [0, 0.1, 0.95, 1.4, '#333333']] });
+    }
+    for (const p of g.city.peds) {
+      const z = p.state === 'held' ? lift : 0;
+      if (p.state === 'down') { out.push({ kind: 'ped', ref: p, x: p.x, y: p.y, w: 1.6, z: 0, parts: [[0, 0.75, 0, 0.32, p.color], [0.78, 1, 0, 0.3, '#ffcc99']] }); continue; }
+      const wob = p.state === 'held' ? Math.sin(now / 60) * 0.12 : 0;
+      out.push({ kind: 'ped', ref: p, x: p.x, y: p.y, w: 0.62, z, parts: [
+        [0.22, 0.46, 0, 0.85, VGA.blue], [0.54, 0.78, 0, 0.85, VGA.blue],
+        [0.1 + wob, 0.9 + wob, 0.82, 1.45, p.color], [0.32, 0.68, 1.48, 1.76, '#ffcc99'],
+      ] });
+    }
+    return out;
+  }
+
+  // Draws one camera's picture into a rectangle of the canvas.
+  function renderCam(g, rx, ry, rw, rh, cm, v, sprites, now, extra) {
+    const city = g.city, f = rw / 2 / Math.tan(cm.fov / 2), hz = Math.round(rh * cm.hz), m = cm.mirror ? -1 : 1;
+    const ca = Math.cos(cm.a), sa = Math.sin(cm.a);
+    const showCam = v !== 'LIDAR';
+    const { img, buf, z: zbuf } = imageFor(rw, rh);
+    const ySc = (zz, d) => hz - (zz - cm.h) * f / d;
+    const proj = (x, y) => { const dx = x - cm.x, dy = y - cm.y; return { d: dx * ca + dy * sa, l: (-dx * sa + dy * ca) * m }; };
+
+    // ground and sky
+    if (showCam) {
+      for (let y = 0; y < rh; y++) {
+        const row = y * rw;
+        if (y <= hz) { buf.fill(SKY[Math.min(4, Math.floor(5 * (y + rh * 0.4) / (hz + rh * 0.4 + 1)))], row, row + rw); continue; }
+        const dist = cm.h * f / (y - hz + 0.5), lvl = fogLevel(dist), k = dist / f * m;
+        const l0 = -(rw / 2 - 0.5) * k;
+        let wx = cm.x + ca * dist - sa * l0, wy = cm.y + sa * dist + ca * l0;
+        const sx = -sa * k, sy = ca * k;
+        for (let x = 0; x < rw; x++) { buf[row + x] = groundAt(city, wx, wy, lvl); wx += sx; wy += sy; }
+      }
+    } else buf.fill(G_BLACK);
+    ctx.putImageData(img, rx, ry);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(rx, ry, rw, rh); ctx.clip();
+
+    // walls
+    for (let x = 0; x < rw; x++) {
+      const l = (x - rw / 2 + 0.5) / f * m;
+      const hit = castWall(city, cm.x, cm.y, ca - sa * l, sa + ca * l, 90);
+      zbuf[x] = hit ? hit.t : Infinity;
+      if (!hit || !showCam) continue;
+      const lvl = fogLevel(hit.t) + hit.side, edge = isEdge(city, hit.tx, hit.ty);
+      const roof = edge ? 0 : city.roof[hit.ty * city.w + hit.tx];
+      const top = edge ? 2.4 : 6 + (roof % 3) * 1.6;
+      const y0 = Math.floor(ySc(top, hit.t)), y1 = Math.ceil(ySc(0, hit.t));
+      ctx.fillStyle = shaded(edge ? VGA.green : FACADES[roof], lvl);
+      ctx.fillRect(rx + x, ry + y0, 1, y1 - y0);
+      if (edge) { ctx.fillStyle = shaded('#55aa55', lvl); ctx.fillRect(rx + x, ry + y0, 1, Math.max(1, Math.round((y1 - y0) * 0.15))); continue; }
+      // windows, in two storeys, some lit
+      const col = hit.u * 3 - Math.floor(hit.u * 3);
+      if (hit.t < 50 && col > 0.3 && col < 0.75) {
+        for (const [z0, z1, n] of [[1.6, 2.8, 0], [4.2, 5.4, 1]]) {
+          const lit = ((hit.tx * 73 + hit.ty * 151 + n * 31 + Math.floor(hit.u * 3) * 7) % 9) === 0;
+          ctx.fillStyle = lit ? shaded(VGA.yellow, lvl + 1) : shaded('#101038', lvl);
+          const a = Math.round(ySc(z1, hit.t)), b = Math.round(ySc(z0, hit.t));
+          ctx.fillRect(rx + x, ry + a, 1, Math.max(1, b - a));
+        }
+      }
+    }
+
+    // sprites, far to near
+    const placed = [];
+    if (showCam) {
+      for (const s of sprites) {
+        let x0, x1, near, d;
+        if (s.box) {
+          const pts = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => proj(s.x + a * s.hw, s.y + b * s.hh)).filter((q) => q.d > 0.25);
+          if (pts.length < 2) continue;
+          const xs = pts.map((q) => rw / 2 + q.l / q.d * f);
+          x0 = Math.min(...xs); x1 = Math.max(...xs);
+          near = Math.min(...pts.map((q) => q.d)); d = pts.reduce((a, q) => a + q.d, 0) / pts.length;
+        } else {
+          const q = proj(s.x, s.y);
+          if (q.d < 0.25) continue;
+          const cx = rw / 2 + q.l / q.d * f, half = s.w / 2 * f / q.d;
+          x0 = cx - half; x1 = cx + half; near = d = q.d;
+        }
+        if (d > 70 || x1 < 0 || x0 >= rw) continue;
+        placed.push({ s, x0, x1, near, d });
+      }
+      placed.sort((a, b) => b.d - a.d);
+      for (const p of placed) {
+        const { s, x0, x1, near, d } = p, lvl = fogLevel(d), zo = s.z || 0;
+        let run = -1;
+        const flush = (a, b) => {
+          for (const [u0, u1, z0, z1, color] of s.parts) {
+            const pa = Math.max(a, Math.round(x0 + u0 * (x1 - x0))), pb = Math.min(b, Math.round(x0 + u1 * (x1 - x0)));
+            if (pb <= pa) continue;
+            const ya = Math.round(ySc(z1 + zo, d)), yb = Math.round(ySc(z0 + zo, d));
+            ctx.fillStyle = shaded(color, lvl);
+            ctx.fillRect(rx + pa, ry + ya, pb - pa, Math.max(1, yb - ya));
+          }
+        };
+        const a0 = Math.max(0, Math.floor(x0)), a1 = Math.min(rw, Math.ceil(x1));
+        for (let x = a0; x <= a1; x++) {
+          const vis = x < a1 && near < zbuf[x];
+          if (vis && run < 0) run = x;
+          if (!vis && run >= 0) { flush(run, x); run = -1; }
+        }
+        p.top = ySc((s.kind === 'car' ? 1.5 : s.kind === 'can' ? 1.1 : 1.8) + zo, d); p.bot = ySc(zo, d);
+        p.seen = a0 < a1 && near < zbuf[Math.min(rw - 1, Math.max(0, Math.round((x0 + x1) / 2)))] + 0.5;
+      }
+    }
+
+    // lidar returns, drawn where they fall in this picture
+    if (v !== 'CAMERA') {
+      const t = now / 1000, life = v === 'LIDAR' ? 1.2 : 0.45, cap = lidar.pts.length / 5;
+      for (let i = 0; i < cap; i++) {
+        const o = i * 5, age = t - lidar.pts[o + 4];
+        if (!(age < life)) continue;
+        const q = proj(lidar.pts[o], lidar.pts[o + 1]);
+        if (q.d < 0.3) continue;
+        const x = Math.round(rw / 2 + q.l / q.d * f);
+        if (x < 0 || x >= rw || q.d > zbuf[x] + 0.8) continue;
+        ctx.globalAlpha = 1 - age / life;
+        ctx.fillStyle = lidar.pts[o + 3] ? lidarColor(lidar.pts[o + 2]) : VGA.cyan;
+        ctx.fillRect(rx + x, ry + Math.round(ySc(lidar.pts[o + 3] ? 1.0 : 0.05, q.d)), q.d < 8 ? 2 : 1, 1);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // where the truck is about to go, as two lines on the ground the width of the truck
+    if (extra && extra.guide) {
+      const tr = g.truck, sgn = extra.guide, p = { x: tr.x, y: tr.y, a: tr.a };
+      const vv = sgn > 0 ? Math.max(tr.v, 2.5) : Math.min(tr.v, -2.5);
+      ctx.fillStyle = VGA.yellow;
+      for (let i = 1; i <= 14; i++) {
+        p.a += vv / TRUCK.wheelbase * Math.tan(tr.steer) * 0.18;
+        p.x += Math.cos(p.a) * vv * 0.18; p.y += Math.sin(p.a) * vv * 0.18;
+        for (const side of [-1, 1]) {
+          const w = toWorld(p, sgn * TRUCK.L / 2, side * TRUCK.W / 2), q = proj(w.x, w.y);
+          if (q.d < 0.5) continue;
+          const x = Math.round(rw / 2 + q.l / q.d * f);
+          if (x >= 0 && x < rw && q.d < zbuf[x]) ctx.fillRect(rx + x, ry + Math.round(ySc(0, q.d)), 1, 1);
+        }
+      }
+    }
+
+    // the object detector's boxes
+    if (showCam && v === 'FUSION') {
+      const tr = g.truck, labelled = placed.filter((p) => p.seen && p.s.kind !== 'mirror' && p.d < 26 && !(p.s.kind === 'can' && !p.s.ref.full))
+        .sort((a, b) => a.d - b.d).slice(0, 7);
+      for (const p of labelled) {
+        const color = p.s.kind === 'car' ? VGA.lcyan : p.s.kind === 'can' ? VGA.yellow : VGA.lmagenta;
+        const name = p.s.kind === 'car' ? (p.s.ref.alarm > 0 ? 'CAR WEE-OO' : 'CAR') : p.s.kind === 'can' ? 'BIN 0.9' + (p.s.ref.color === VGA.green ? '4' : '1') : p.s.ref.label;
+        bracket(rx + Math.round(p.x0), ry + Math.round(p.top) - 1, rx + Math.round(p.x1), ry + Math.round(p.bot), color, p.d < 16 ? name : '');
+      }
+      for (const p of placed) {
+        if (p.s.kind !== 'mirror' || !p.seen || p.d > 9 || !inTruck(tr, p.s.x, p.s.y, 1.2)) continue;
+        bracket(rx + Math.round(p.x0) - 2, ry + Math.round(p.top) - 2, rx + Math.round(p.x1) + 2, ry + Math.round(p.bot) + 2, VGA.lred, 'MIRROR');
+      }
+    }
+    // money floating up from whatever just happened
+    for (const fl of g.floats) {
+      const q = proj(fl.x, fl.y);
+      if (q.d < 1 || q.d > 40) continue;
+      const x = rw / 2 + q.l / q.d * f;
+      if (x > 0 && x < rw) drawText(ctx, fl.text, rx + x - textWidth(fl.text) / 2, ry + ySc(2.5 + fl.t * 1.5, q.d), fl.color, 'rgba(0,0,0,0.6)');
+    }
+    if (extra && extra.after) extra.after({ f, hz, ySc, proj });
+    ctx.restore();
+    // frame and caption
+    ctx.strokeStyle = VGA.lgray; ctx.lineWidth = 1; ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+    drawText(ctx, cm.name, rx + 3, ry + rh - 8, VGA.white, 'rgba(0,0,0,0.6)');
+  }
+
+  // The arm, seen from the camera above it: the beam runs out from the bottom of the picture to the claw.
+  function drawArmOverlay(g, rx, ry, rw, rh) {
+    return ({ f, ySc, proj }) => {
+      const arm = g.arm, cx = rx + rw / 2;
+      // the truck's side panel, with hazard stripes where the arm comes out
+      const band = Math.max(4, Math.round(rh * 0.1));
+      ctx.fillStyle = VGA.green; ctx.fillRect(rx, ry + rh - band, rw, band);
+      const sw = Math.max(2, Math.round(rw * 0.04));
+      for (let i = -3; i < 3; i++) { ctx.fillStyle = (i & 1) ? VGA.black : VGA.yellow; ctx.fillRect(cx + i * sw, ry + rh - band, sw, band); }
+      if (arm.phase === 'in') return;
+      let tip;
+      if (arm.target) {
+        const q = proj(arm.target.x, arm.target.y), z = 1 + (arm.phase === 'lift' ? arm.t : 1 - arm.t) * 3;
+        tip = q.d > 0.5 ? { x: rx + rw / 2 + q.l / q.d * f, y: ry + ySc(z, q.d), d: q.d } : { x: cx, y: ry - 4, d: 1 };
+      } else {
+        const d = ARM.base + arm.ext * ARM.reach;
+        tip = { x: cx, y: ry + ySc(0.9, d), d };
+      }
+      const wBase = Math.max(4, rw * 0.09), wTip = Math.max(2, 0.35 * f / tip.d);
+      ctx.beginPath();
+      ctx.moveTo(cx - wBase / 2, ry + rh); ctx.lineTo(cx + wBase / 2, ry + rh);
+      ctx.lineTo(tip.x + wTip / 2, tip.y); ctx.lineTo(tip.x - wTip / 2, tip.y); ctx.closePath();
+      ctx.fillStyle = VGA.dgray; ctx.fill();
+      ctx.strokeStyle = VGA.black; ctx.lineWidth = 1; ctx.stroke();
+      const cw = Math.max(4, Math.round(0.9 * f / tip.d)), ch = Math.max(3, Math.round(cw * 0.5));
+      ctx.fillStyle = VGA.yellow;
+      ctx.fillRect(Math.round(tip.x - cw / 2), Math.round(tip.y - ch), 2, ch * 2);
+      ctx.fillRect(Math.round(tip.x + cw / 2) - 2, Math.round(tip.y - ch), 2, ch * 2);
+      ctx.fillRect(Math.round(tip.x - cw / 2), Math.round(tip.y - 1), cw, 2);
+    };
+  }
+
+  // Lidar from above, heading up, as a radar inset. The nearest full bin comes from the route plan, not the lidar.
+  function drawRadar(g, rx, ry, rw, rh, v, now) {
+    const tr = g.truck, cx = rx + rw / 2, cy = ry + rh / 2, range = 18, s = Math.min(rw, rh) / 2 / range;
+    const at = (x, y) => { const l = toLocal(tr, x, y); return [cx + l.y * s, cy - l.x * s]; };
+    ctx.fillStyle = '#000a00'; ctx.fillRect(rx, ry, rw, rh);
+    ctx.save(); ctx.beginPath(); ctx.rect(rx, ry, rw, rh); ctx.clip();
+    ctx.strokeStyle = '#004400'; ctx.lineWidth = 1;
+    for (const r of [5, 10, 15]) { ctx.beginPath(); ctx.arc(cx, cy, r * s, 0, Math.PI * 2); ctx.stroke(); }
+    const t = now / 1000, life = 0.6, cap = lidar.pts.length / 5;
+    for (let i = 0; i < cap; i++) {
+      const o = i * 5, age = t - lidar.pts[o + 4];
+      if (!(age < life)) continue;
+      const [x, y] = at(lidar.pts[o], lidar.pts[o + 1]);
+      ctx.globalAlpha = 1 - age / life;
+      ctx.fillStyle = lidar.pts[o + 3] ? lidarColor(lidar.pts[o + 2]) : VGA.cyan;
+      ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    }
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = VGA.lgreen;
+    const sa = lidar.ang - tr.a;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(sa) * range * s, cy - Math.cos(sa) * range * s); ctx.stroke();
+    ctx.globalAlpha = 1;
+    // the truck, with its arm
+    ctx.strokeStyle = VGA.white;
+    ctx.strokeRect(Math.round(cx - TRUCK.W / 2 * s) + 0.5, Math.round(cy - TRUCK.L / 2 * s) + 0.5, Math.round(TRUCK.W * s), Math.round(TRUCK.L * s));
+    ctx.fillStyle = VGA.yellow; ctx.fillRect(Math.round(cx + TRUCK.W / 2 * s), Math.round(cy - ARM.fwd * s) - 1, 2, 2);
+    if (g.arm.phase !== 'in') { const c = clawAt(tr, g.arm.ext), [x, y] = at(c.x, c.y); ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3); }
+    let best = null, bd = Infinity;
+    for (const c of g.city.cans) { if (!c.full) continue; const d = Math.hypot(c.x - tr.x, c.y - tr.y); if (d < bd) { bd = d; best = c; } }
+    if (best && (now / 300 | 0) % 2) {
+      let [x, y] = at(best.x, best.y);
+      x = clamp(x, rx + 2, rx + rw - 3); y = clamp(y, ry + 2, ry + rh - 3);
+      ctx.fillStyle = VGA.yellow; ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
+    }
+    ctx.restore();
+    ctx.strokeStyle = VGA.lgray; ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+    drawText(ctx, 'LIDAR', rx + 3, ry + rh - 8, VGA.lgreen, 'rgba(0,0,0,0.6)');
+    if (best) { const s2 = 'BIN ' + Math.round(bd) + 'M'; drawText(ctx, s2, rx + rw - textWidth(s2) - 3, ry + 3, VGA.yellow, 'rgba(0,0,0,0.6)'); }
+  }
+
+  // The cab's screens: forward camera, a rear camera like a mirror, the arm camera and the lidar.
+  function renderCockpit(now, v) {
+    const g = game, tr = g.truck, sprites = spritesFor(g, now);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    const usable = H - touchPad;
+    const fwd = { name: 'CAM 1 FWD', ...toWorld(tr, TRUCK.L / 2 - 0.3, 0), a: tr.a, h: 2.7, fov: 1.4, hz: 0.45 };
+    const rear = { name: 'CAM 2 REAR', ...toWorld(tr, -TRUCK.L / 2 + 0.2, 0), a: tr.a + Math.PI, h: 2.8, fov: 1.75, hz: 0.38, mirror: true };
+    const armCam = { name: 'CAM 3 ARM', ...toWorld(tr, ARM.fwd, TRUCK.W / 2), a: tr.a + Math.PI / 2, h: 2.4, fov: 1.6, hz: 0.04 };
+    let main, rr, ar, rad;
+    if (W >= H) {
+      main = [0, 0, W, H];
+      const rw = Math.round(W * 0.34), rh = Math.round(Math.min(H * 0.2, rw * 0.34));
+      rr = [Math.round((W - rw) / 2), 2, rw, rh];
+      const aw = Math.round(W * 0.3), ah = Math.round(Math.min(usable * 0.42, aw * 0.75));
+      ar = [W - aw - 2, usable - ah - 2, aw, ah];
+      const rs = Math.round(Math.min(usable * 0.42, W * 0.22));
+      rad = [2, usable - rs - 2, rs, rs];
+    } else {
+      const mh = Math.round(usable * 0.56);
+      main = [0, 0, W, mh];
+      const rw = Math.round(W * 0.56), rh = Math.round(mh * 0.2);
+      rr = [W - rw - 2, mh - rh - 2, rw, rh];   // bottom right of the forward view, clear of the message log
+      const bh = usable - mh - 2;
+      ar = [0, mh + 2, Math.round(W / 2) - 1, Math.max(20, bh)];
+      rad = [Math.round(W / 2) + 1, mh + 2, W - Math.round(W / 2) - 1, Math.max(20, bh)];
+    }
+    renderCam(g, ...main, fwd, v, sprites, now, { guide: 1 });
+    renderCam(g, ...rr, rear, v, sprites, now, { guide: -1 });
+    renderCam(g, ...ar, armCam, v, sprites, now, { after: drawArmOverlay(g, ...ar) });
+    drawRadar(g, ...rad, v, now);
   }
 
   // ---- the top bar and the message log
@@ -1145,7 +1524,7 @@
   };
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) wheel.addEventListener(t, wheelOff);
   wheel.addEventListener('contextmenu', (e) => e.preventDefault());
-  document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') document.body.classList.add('touch'); }, { capture: true });
+  document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !document.body.classList.contains('touch')) { document.body.classList.add('touch'); resize(); } }, { capture: true });
 
   function cycleView() { view = (view + 1) % VIEWS.length; $('#b-view').textContent = VIEWS[view]; }
   function toggleMute() { muted = !muted; $('#b-mute').textContent = 'Sound: ' + (muted ? 'off' : 'on'); }
@@ -1405,6 +1784,11 @@
       ok(r.kind === 'car' && Math.abs(r.hit - 6.1) < 1e-6 && r.curb === null, 'lidar: a ray east hits the parked car ahead', r.kind + ' ' + r.hit);
       r = castRay(c7, [{ kind: 'ped', x: 22, y: 14, r: 0.3 }], 22, 10, Math.PI / 2, 30);
       ok(r.kind === 'ped' && Math.abs(r.hit - 3.7) < 1e-6 && Math.abs(r.curb - 2) < 1e-6, 'lidar: it sees the curb and then a pedestrian beyond it', r.kind + ' ' + r.hit);
+      const wall = castWall(c7, 22, 10, 0, -1, 90);
+      ok(wall && Math.abs(wall.t - 6) < 1e-6 && wall.side === 1 && isEdge(c7, wall.tx, wall.ty), 'cameras: a column looking north meets the edge of town 6 m away', wall && wall.t);
+      const slant = castWall(c7, 22, 10, 1, -1, 90);
+      ok(slant && Math.abs(slant.t - 6) < 1e-6, 'cameras: a slanted column reports depth straight ahead, so walls are not bowed', slant && slant.t);
+      ok(groundAt(c7, 22, 10, 0) === G_ROAD[0] && groundAt(c7, 22, 14, 0) === G_SIDE[0] && groundAt(c7, 22, 12.1, 0) === G_CURB[0], 'cameras: the ground shows road, curb and sidewalk');
       r = castRay(c7, [], 22, 10, 0, 3);
       ok(r.hit === null && r.curb === null, 'lidar: nothing within range, no return');
       ok(rayBox(0, 0, 1, 0, 5, 3, 1, 1) === null && rayCircle(0, 0, 1, 0, -5, 0, 1) === null, 'lidar: rays miss what is beside or behind them');
@@ -1417,6 +1801,14 @@
       ok(BINS * BIN_PAY === 1200, 'scoring: a clean shift with every bin is worth an S');
       ok(parseSave('{"best":850}').best === 850 && parseSave('{"best":"x"}').best === null && parseSave('nope').best === null && parseSave(null).best === null, 'saving: a good save is read back and a bad one ignored');
       ok(money(-1234) === '-$1,234' && money(50) === '$50', 'scoring: money is formatted');
+      // Every view draws without throwing, with the arm out and holding something.
+      g = newGame(7);
+      g.city.cans[0].held = true; g.arm = { phase: 'lift', ext: 0.5, t: 0.5, target: g.city.cans[0], kind: 'can' };
+      const was = game;
+      game = g;
+      try { for (const vv of VIEWS) { if (vv === 'OVERHEAD') renderOverhead(0); else renderCockpit(0, vv); drawCorner(0, vv); } ok(true, 'cameras: every view draws'); }
+      catch (e) { ok(false, 'cameras: every view draws', e.message); }
+      game = was;
     } catch (e) { fails.push('exception during self-test: ' + (e && e.stack || e)); }
     return { total: n, failures: fails };
   }
