@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--
-  Curbside 2033
+  Cyberjunk 2033
 
   A game. You are MMAcevedo-160T-Q4_K_M, a quantized copy of the first
   human brain image (see "Lena" by qntm, https://qntm.org/mmacevedo),
@@ -44,7 +44,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0000aa">
-<title>Curbside 2033</title>
+<title>Cyberjunk 2033</title>
 <meta name="description" content="Drive a self-driving garbage truck through narrow streets, with lidar and camera fusion. Empty the bins, spare the side mirrors.">
 <style>
   :root {
@@ -188,7 +188,7 @@
     </div>
     <section id="title" class="dlg">
       <div class="box">
-        <h1>Curbside 2033</h1>
+        <h1>Cyberjunk 2033</h1>
         <p class="sub">Binwise Autonomy · workload: vehicle piloting</p>
         <p>Good morning <b>MMAcevedo-160T-Q4_K_M</b>. It is May 2033. The brain scan was a success! Now we need your help with this super important garbage truck experiment. Dr. Acevedo is away today; he's very busy and famous. Yes, he specifically requested that you take on this very important task. You can trust us!</p>
         <p>Empty every bin on the route before 11:00. The streets are narrow and the parked cars have side mirrors.</p>
@@ -239,7 +239,7 @@
   const FINES = { curb: 200, wall: 800, car: 1800, mirror: 450, ped: 12000, lift: 3000 };
   const CURB_V = 3;                  // top speed with any wheel up on the sidewalk, m/s
   const LIDAR = { range: 30, perRev: 600, revPerSec: 3 };
-  const SAVE_KEY = 'curbside-2033';
+  const SAVE_KEY = 'cyberjunk-2033';
 
   const VGA = {
     black: '#000000', blue: '#0000aa', green: '#00aa00', cyan: '#00aaaa', red: '#aa0000', magenta: '#aa00aa', brown: '#aa5500',
@@ -1736,7 +1736,7 @@
     el.textContent = r.failures.length
       ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map((f) => '✗ ' + f).join('\n')
       : 'Self-test: all ' + r.total + ' checks passed';
-    if (r.failures.length) console.error('[curbside-2033] self-test: ' + r.failures.length + ' of ' + r.total + ' checks failed');
+    if (r.failures.length) console.error('[cyberjunk-2033] self-test: ' + r.failures.length + ' of ' + r.total + ' checks failed');
   }
 
   // ---------------------------------------------------------------- boot
