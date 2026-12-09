@@ -40,9 +40,21 @@
   it. "View as player" shows exactly what players get.
 
   Saving: everything is kept in this browser (IndexedDB). Browsers can
-  delete it, so "Export" a map to a file now and then: the file holds the
-  map, its tiles, and the key for its player link, so keep it private.
-  "Import a map file" opens one again, on this or another device.
+  delete it, so back your maps up. "Export" saves a map to a file, which
+  holds the map, its tiles, and the key for its player link, so keep it
+  private. "Import a map file" opens one again, on this or another device.
+  Or press "Back up to Google Drive" on the home page and sign in with
+  Google. The page then backs each map up a minute after it changes, to a
+  "Hexcrawl map backups" folder in your Drive, and "Restore from Drive"
+  brings a map back, on this or another device. The page can see only the
+  files it made in your Drive. Google lets it stay signed in for about an
+  hour at a time; after that, backups pause until you press Reconnect. If
+  you change one map on two devices, the backup keeps the one saved last.
+
+  Google Drive backup needs the page on an HTTPS address, and a Google
+  Cloud OAuth client ID (type "Web application") in GOOGLE_CLIENT_ID whose
+  authorized redirect URI is that address. Without one, the page doesn't
+  offer it.
 
   How players reach the GM (no server of our own): the player link holds a
   random room secret and the GM's public key. Both sides open WebSockets
@@ -59,7 +71,9 @@
   Network access: WebSockets to the Nostr relays in RELAYS (also listed in
   the Content-Security-Policy's connect-src), and requests to the STUN
   servers in STUN, only while the GM shares a map or a player opens a link.
-  The page loads nothing else.
+  With Drive backup on, requests to www.googleapis.com (also in
+  connect-src), and Google's sign-in page, accounts.google.com, in a popup
+  window. The page loads nothing else.
 
   Limits: players see the map live only while the GM's map is open with
   sharing on. Players learn the map's size, and which hexes are revealed.
@@ -67,15 +81,17 @@
 
   Open this file with #test at the end of the URL to run the built-in
   self-test of the hex math, the map edits and their undo, what players
-  receive, the sync protocol, zip reading, tile scaling, storage and the
-  signatures, and show the results on the page. It connects to nothing.
+  receive, the sync protocol, zip reading, tile scaling, storage, the
+  Drive backup (against a stand-in for Drive) and the signatures, and show
+  the results on the page. It connects to nothing.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src wss://relay.primal.net wss://relay.snort.social wss://relay.nostr.net wss://nostr-pub.wellorder.net wss://yabu.me; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src wss://relay.primal.net wss://relay.snort.social wss://relay.nostr.net wss://nostr-pub.wellorder.net wss://yabu.me https://www.googleapis.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hexcrawl map</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24'%3E%3Cpolygon points='0,-11 9.53,-5.5 9.53,5.5 0,11 -9.53,5.5 -9.53,-5.5' fill='%237a4a22'/%3E%3C/svg%3E">
 <meta name="description" content="Draw a hex map from your own tiles, in layers, under fog of war, and share it live with your players, browser to browser.">
 <style>
   :root {
@@ -139,6 +155,7 @@
   .list .open span { display: block; color: var(--ink-2); font-size: 0.8125rem; }
   .note-box { margin-top: 1.75rem; padding: 0.75rem 1rem; border-radius: 9px; background: var(--sunk); font-size: 0.875rem; }
   .note-box p { margin: 0 0 0.5rem; }
+  .note-box + .note-box { margin-top: 0.75rem; }
 
   /* Map screen */
   #mapscreen { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
@@ -260,8 +277,17 @@
     <p id="joined-empty" class="muted small" hidden>When a GM sends you a link to their map, it opens here, and this browser keeps the last version you saw.</p>
   </section>
   <div class="note-box">
-    <p id="storage-status">Maps are kept in this browser only.</p>
+    <p id="storage-status">Maps are kept in this browser.</p>
     <div class="row"><button type="button" id="persist-btn">Ask the browser to keep them</button></div>
+  </div>
+  <div class="note-box" id="drive-box" hidden>
+    <p id="drive-text"></p>
+    <div class="row">
+      <button type="button" id="drive-connect">Back up to Google Drive</button>
+      <button type="button" class="primary" id="drive-reconnect">Reconnect</button>
+      <button type="button" id="drive-restore">Restore from Drive</button>
+      <button type="button" class="ghost" id="drive-stop">Stop backing up</button>
+    </div>
   </div>
   <input type="file" id="import-map-file" accept=".json,application/json" hidden>
 </div>
@@ -272,6 +298,7 @@
     <input id="map-name" class="name-input gm-only" maxlength="80" aria-label="Map name" autocomplete="off">
     <h1 id="map-title" class="player-only"></h1>
     <span id="net-status" class="status"></span>
+    <button type="button" class="gm-only small-btn" id="drive-status" hidden></button>
     <span class="spacer"></span>
     <button type="button" class="gm-only" id="undo-btn" title="Undo (Ctrl+Z)">Undo</button>
     <button type="button" class="gm-only" id="redo-btn" title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -403,6 +430,13 @@
   <p class="muted small">The file holds the map, its tiles, your notes and the key for the player link. Keep it private.</p>
   <div class="row"><button type="button" id="set-export">Export to a file</button></div>
   <div class="actions"><button type="button" id="set-delete" class="danger">Delete map</button><span class="spacer"></span><button type="button" id="set-close">Close</button></div>
+</dialog>
+
+<dialog id="drive-dlg" aria-labelledby="drive-title">
+  <h2 id="drive-title">Restore from Google Drive</h2>
+  <p id="drive-dlg-text" class="small muted"></p>
+  <ul id="drive-list" class="list"></ul>
+  <div class="actions"><button type="button" id="drive-close">Close</button></div>
 </dialog>
 
 <script>
@@ -857,6 +891,7 @@ function makeStore(name) {
       const r = await run('assets', 'readonly', (t) => ({ keys: t.objectStore('assets').getAllKeys(scopeRange(scope)), values: t.objectStore('assets').getAll(scopeRange(scope)) }));
       return new Map(r.keys.map((k, i) => [k[1], new Uint8Array(r.values[i])]));
     },
+    getAsset: (scope, sha) => run('assets', 'readonly', (t) => t.objectStore('assets').get([scope, sha])),
     putAssets: (scope, list) => run('assets', 'readwrite', (t) => {
       const st = t.objectStore('assets');
       for (const [sha, bytes] of list) st.put(bytes.byteOffset === 0 && bytes.buffer.byteLength === bytes.length ? bytes.buffer : bytes.slice().buffer, [scope, sha]);
@@ -893,17 +928,21 @@ function downloadBlob(blob, filename) {
 const fileSafe = (s) => (s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || 'map').slice(0, 60);
 
 /* ===================== EXPORT AND IMPORT ===================== */
-// A map file is JSON: the map itself, and the PNG bytes of every tile it uses or has in a tileset.
+// A map file is JSON: the map itself, and, given the stored tiles, the PNG bytes of every tile it uses or has
+// in a tileset.
 function assetsOfMap(map) {
   const s = new Set();
   for (const l of map.layers) for (const t of Object.values(l.tiles)) s.add(t[0]);
   for (const ts of map.tilesets) for (const t of ts.tiles) s.add(t.sha);
   return s;
 }
-function mapFile(map, stored) {
-  const assets = {};
-  for (const sha of assetsOfMap(map)) if (stored.has(sha)) assets[sha] = toB64(stored.get(sha));
-  return JSON.stringify({ format: 'hexcrawl-map', v: 1, exported: new Date().toISOString(), map, assets });
+function mapFile(map, stored = null) {
+  const file = { format: 'hexcrawl-map', v: 1, exported: new Date().toISOString(), map };
+  if (stored) {
+    file.assets = {};
+    for (const sha of assetsOfMap(map)) if (stored.has(sha)) file.assets[sha] = toB64(stored.get(sha));
+  }
+  return JSON.stringify(file);
 }
 
 const isSha = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
@@ -1082,6 +1121,157 @@ async function scaleTile(img, hexWidth) {
   g.drawImage(src, 0, 0, w, hgt);
   const blob = await new Promise((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('the browser couldn\'t make a PNG'))), 'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
+}
+
+/* ===================== GOOGLE DRIVE BACKUP ===================== */
+// The GM can back their maps up to a folder in their own Google Drive. The page asks Google only for the
+// drive.file scope, so it sees the files it made there and nothing else. In the backup folder, each map is a
+// gzipped map file without its tiles, named after the map. The tiles go to a Tiles folder inside it, one PNG
+// per tile named by its hash, so a tile is sent once however many maps use it.
+// GOOGLE_CLIENT_ID is the OAuth client ID (type "Web application") of whoever hosts the page. Its authorized
+// redirect URI must be the page's own address. With no client ID, the page doesn't offer Drive backup.
+const GOOGLE_CLIENT_ID = '';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files', DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const BACKUP_FOLDER = 'Hexcrawl map backups';
+const DRIVE_MAX = 5 * 1024 * 1024; // the most one upload request may carry
+
+// Google sends the sign-in back to a web address, so a page opened as a file can't use Drive. Google allows
+// plain HTTP only for this computer, for testing.
+const driveAvailable = () => !!GOOGLE_CLIENT_ID && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname));
+
+// Runs fn on each item, at most n at a time, and stops taking items at the first error.
+async function parallel(list, n, fn) {
+  let next = 0, failed = false;
+  const worker = async () => {
+    while (next < list.length && !failed) {
+      try { await fn(list[next++]); } catch (e) { failed = true; throw e; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
+}
+
+// The few Drive calls the backup makes. `send` is fetch; `token` returns the access token, or null when the
+// GM must sign in again. An error has `auth` set when a new sign-in would fix it.
+function makeDrive(send, token) {
+  async function call(url, opts = {}) {
+    for (let tries = 0; ; tries++) {
+      const t = token();
+      if (!t) throw Object.assign(new Error('Google needs you to sign in again'), { auth: true });
+      const res = await send(url, { ...opts, headers: { ...opts.headers, Authorization: 'Bearer ' + t } });
+      if (res.ok) return res;
+      const err = ((await res.json().catch(() => null)) || {}).error || {}, reason = ((err.errors || [])[0] || {}).reason || '';
+      // Google asks callers to wait and try again when it's busy, or when they send too much too fast.
+      if ((res.status === 429 || res.status >= 500 || /rateLimitExceeded$/.test(reason)) && tries < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** tries + Math.random() * 1000));
+        continue;
+      }
+      throw Object.assign(new Error('Google Drive said: ' + (err.message || 'error ' + res.status)), { auth: res.status === 401 });
+    }
+  }
+  const json = async (url, opts) => (await call(url, opts)).json();
+  return {
+    // Every file the query finds, oldest first, following Drive's pages.
+    async list(q) {
+      const files = [];
+      let page = '';
+      do {
+        const params = { q, fields: 'nextPageToken,files(id,name,appProperties)', orderBy: 'createdTime', pageSize: '1000' };
+        const got = await json(DRIVE_FILES + '?' + new URLSearchParams(page ? { ...params, pageToken: page } : params));
+        files.push(...got.files.map((f) => ({ ...f, appProperties: f.appProperties || {} })));
+        page = got.nextPageToken;
+      } while (page);
+      return files;
+    },
+    folder: (meta, parent) => json(DRIVE_FILES + '?fields=id', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...meta, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }),
+    }),
+    // Makes a file, or with `id` replaces one, in a single request: the metadata, then the bytes.
+    upload(meta, bytes, id) {
+      const b = 'hexcrawl-' + randomId(12);
+      const body = concat(utf8.encode('--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + b + '\r\nContent-Type: ' + meta.mimeType + '\r\n\r\n'), bytes, utf8.encode('\r\n--' + b + '--'));
+      return json(DRIVE_UPLOAD + (id ? '/' + id : '') + '?uploadType=multipart&fields=id', { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+    },
+    async download(id) { return new Uint8Array(await (await call(DRIVE_FILES + '/' + id + '?alt=media')).arrayBuffer()); },
+  };
+}
+
+// The backup folder: its id, its Tiles folder's id, the newest file of each map in it, and the ids of the
+// tiles by hash. The folders are found by a mark the page puts on them, so the GM may rename or move them.
+// With `make`, it makes the folders that are missing; without, it gives null when there's no backup folder.
+async function backupFolder(drive, make) {
+  let [root] = await drive.list("appProperties has { key='hexcrawl' and value='backups' } and trashed = false");
+  if (!root && !make) return null;
+  if (!root) root = await drive.folder({ name: BACKUP_FOLDER, appProperties: { hexcrawl: 'backups' }, description: 'Backups of the maps you made with Hexcrawl map. Each map file holds the key for the map\'s player link, so keep this folder private.' }, 'root');
+  const inRoot = await drive.list("'" + root.id + "' in parents and trashed = false");
+  let tiles = inRoot.find((f) => f.appProperties.hexcrawl === 'tiles');
+  if (!tiles && make) tiles = await drive.folder({ name: 'Tiles', appProperties: { hexcrawl: 'tiles' } }, root.id);
+  const maps = new Map(), shas = new Map();
+  for (const f of inRoot) {
+    const id = f.appProperties.map, had = id && maps.get(id);
+    if (id && !(had && +had.appProperties.updated >= +f.appProperties.updated)) maps.set(id, f);
+  }
+  if (tiles) for (const f of await drive.list("'" + tiles.id + "' in parents and trashed = false")) if (isSha(f.appProperties.sha)) shas.set(f.appProperties.sha, f.id);
+  return { root: root.id, tiles: tiles && tiles.id, maps, shas };
+}
+
+// Backs up every map in this browser that changed since its last backup, and resolves with how many it sent.
+// A map whose backup is newer, from another device, is left alone. Tiles go first, so a map file in Drive
+// always has its tiles there.
+async function backupMaps(drive) {
+  const where = await backupFolder(drive, true), tooBig = [];
+  let sent = 0;
+  for (const entry of await Store.listMaps()) {
+    const file = where.maps.get(entry.id);
+    if (file && +file.appProperties.updated >= entry.updated) continue;
+    const map = await Store.getMap(entry.id);
+    if (!map) continue; // deleted in another tab since the list was read
+    const bytes = await gzip(utf8.encode(mapFile(map)));
+    if (bytes.length > DRIVE_MAX) { tooBig.push(map.name); continue; }
+    await parallel([...assetsOfMap(map)].filter((sha) => !where.shas.has(sha)), 4, async (sha) => {
+      const stored = await Store.getAsset(map.id, sha);
+      if (stored) where.shas.set(sha, (await drive.upload({ name: sha + '.png', mimeType: 'image/png', parents: [where.tiles], appProperties: { sha } }, new Uint8Array(stored))).id);
+    });
+    const meta = { name: map.name + '.json.gz', mimeType: 'application/gzip', appProperties: { map: map.id, updated: String(entry.updated) } };
+    // Drive refuses a new parent in a replacement, so only a new file names its folder.
+    await (file ? drive.upload(meta, bytes, file.id) : drive.upload({ ...meta, parents: [where.root] }, bytes));
+    sent++;
+  }
+  if (tooBig.length) throw new Error(tooBig.map((n) => '"' + n + '"').join(', ') + (tooBig.length === 1 ? ' is' : ' are') + ' too big to back up to Drive. Export to a file instead');
+  return sent;
+}
+
+// The maps in the backup folder, newest first: { id, name, map, updated }.
+async function listBackups(drive) {
+  const where = await backupFolder(drive, false);
+  if (!where) return [];
+  return [...where.maps.values()]
+    .map((f) => ({ id: f.id, name: f.name.replace(/\.json\.gz$/, ''), map: f.appProperties.map, updated: +f.appProperties.updated }))
+    .sort((a, b) => b.updated - a.updated);
+}
+
+// Reads a backup back: the map, the tiles that came back whole, and how many didn't.
+async function restoreBackup(drive, entry) {
+  const { map, assets } = await readMapFile(utf8d.decode(await inflate(await drive.download(entry.id), 'gzip', IMPORT.maxBytes)));
+  const where = await backupFolder(drive, false);
+  let missing = 0;
+  await parallel([...assetsOfMap(map)], 4, async (sha) => {
+    const id = where && where.shas.get(sha), bytes = id ? await drive.download(id) : null;
+    if (bytes && toHex(await sha256(bytes)) === sha) assets.set(sha, bytes); else missing++;
+  });
+  return { map, assets, missing };
+}
+
+// Google's reply to a sign-in comes after the "#" of the page's address. `request` is what the page saved
+// when it sent the GM to Google: the reply must carry its random `state`, so another site can't hand the page
+// a token for some other Drive. Gives { token: { accessToken, expiresAt } } or { error }.
+function parseGoogleReply(hash, request, now) {
+  const p = new URLSearchParams(hash.replace(/^#/, ''));
+  if (!request || p.get('state') !== request.state) return { error: 'the reply from Google wasn\'t for a sign-in this page started' };
+  if (p.get('error')) return { error: p.get('error') === 'access_denied' ? 'you didn\'t give the page access' : 'Google said "' + p.get('error') + '"' };
+  if (!p.get('access_token') || !(p.get('scope') || '').split(' ').includes(DRIVE_SCOPE)) return { error: 'Google didn\'t give the page access to Drive. Sign in again, and tick the box for Google Drive' };
+  return { token: { accessToken: p.get('access_token'), expiresAt: now + (+p.get('expires_in') || 3600) * 1000 } };
 }
 
 /* ===================== WHAT THE MAP VIEW DRAWS ===================== */
@@ -2130,7 +2320,7 @@ async function showHome() {
   let maps = [], joined = [];
   try {
     [maps, joined] = await Promise.all([Store.listMaps(), Store.listJoined()]);
-    status.textContent = 'Maps are kept in this browser only. Export a map to a file to back it up, or to move it to another device.';
+    status.textContent = 'Maps are kept in this browser. Export a map to a file to back it up, or to move it to another device.';
   } catch (e) {
     status.textContent = 'This browser won\'t keep maps here (' + errText(e) + '). You can still make one, but export it before you close the page.';
   }
@@ -2157,6 +2347,7 @@ async function showHome() {
       route();
     } }, 'Forget'))));
   $('joined-empty').hidden = joined.length > 0;
+  renderDrive();
 }
 const deleteQuestion = (name) => 'Delete "' + name + '" and its tiles from this browser? This can\'t be undone. Players keep the copy they last saw.';
 async function deleteFromHome(id, name) {
@@ -2200,20 +2391,171 @@ async function createMap() {
 async function importMapFile(file) {
   let got;
   try { got = await readMapFile(await file.text()); } catch (e) { alert('That file couldn\'t be opened: ' + errText(e)); return; }
-  const { map, assets } = got;
+  await addMap(got.map, got.assets);
+}
+// Adds a map from a file or a backup, and opens it. If this browser has the map already, the GM picks:
+// replace it, or keep both.
+async function addMap(map, assets) {
+  let release = null;
   try {
     const existing = await Store.getMap(map.id);
     if (existing) {
-      if (!confirm('This browser already has "' + existing.name + '". Replace it with the map in the file?')) {
-        if (!confirm('Import the file as a separate map instead? It gets a new player link.')) return;
+      if (confirm('This browser already has "' + existing.name + '". Replace it with this copy?')) {
+        // A tab that has the map open would save over the copy.
+        release = await takeLock('hexcrawl-map:' + map.id);
+        if (!release) { alert('That map is open in another tab or window. Close it there first.'); return; }
+        await Store.deleteMap(map.id);
+      } else {
+        if (!confirm('Add this copy as a separate map instead? It gets a new player link.')) return;
         map.id = 'm' + randomId(8);
         map.share = null;
-      } else await Store.deleteMap(map.id);
+      }
     }
     await Store.putAssets(map.id, [...assets]);
     await Store.putMap(map);
-  } catch (e) { alert('Couldn\'t save the map: ' + errText(e)); return; }
+  } catch (e) { alert('Couldn\'t save the map: ' + errText(e)); return; } finally { if (release) release(); }
   location.hash = '#map=' + map.id;
+}
+
+/* ===================== GOOGLE DRIVE BACKUP (the GM's side) ===================== */
+// A backup runs a minute after a map is saved, at once if the page is hidden with one waiting, and when the
+// page opens. Whether backup is on and Google's sign-in (an access token) are kept in localStorage, so every
+// tab shares them, and a tab hears through the `storage` event when another one signs in.
+const Backup = { send: (url, opts) => fetch(url, opts), timer: 0, at: 0, running: false, error: '', done: 0 };
+const BACKUP_DELAY = 60000, BACKUP_RETRY = 3 * 60000;
+
+// The access token, while Google's sign-in is good for at least another minute.
+function driveToken() {
+  let t = null;
+  try { t = JSON.parse(pref('google-token')); } catch { /* no token, or a damaged one */ }
+  return t && typeof t.accessToken === 'string' && t.expiresAt - Date.now() > 60000 ? t.accessToken : null;
+}
+function driveStatus() {
+  if (pref('drive') !== 'on') return 'off';
+  if (!driveToken()) return 'paused';
+  return Backup.running ? 'busy' : Backup.error ? 'error' : 'idle';
+}
+const userDrive = () => makeDrive(Backup.send, driveToken);
+
+// Runs a backup in `ms`, unless one is due sooner.
+function backupSoon(ms = BACKUP_DELAY) {
+  if (driveStatus() === 'off' || (Backup.timer && Backup.at <= Date.now() + ms)) return;
+  clearTimeout(Backup.timer);
+  Backup.at = Date.now() + ms;
+  Backup.timer = setTimeout(backupNow, ms);
+}
+async function backupNow() {
+  clearTimeout(Backup.timer);
+  Backup.timer = 0;
+  const status = driveStatus();
+  if (status === 'busy') { backupSoon(); return; }
+  if (status === 'off' || status === 'paused') { renderDrive(); return; }
+  Backup.running = true;
+  renderDrive();
+  // One tab backs up at a time, so two can't each make a backup folder.
+  const release = await takeLock(STORE_NAME + ':drive');
+  try {
+    if (!release) { backupSoon(); return; }
+    await backupMaps(userDrive());
+    Object.assign(Backup, { error: '', done: Date.now() });
+  } catch (e) {
+    if (e.auth) pref('google-token', null);
+    else { Backup.error = errText(e); backupSoon(BACKUP_RETRY); }
+  } finally {
+    Backup.running = false;
+    if (release) release();
+    renderDrive();
+  }
+}
+function renderDrive() {
+  const status = driveStatus(), folder = 'the "' + BACKUP_FOLDER + '" folder in your Google Drive';
+  const text = {
+    off: 'Back up your maps to ' + folder + '. Each map is backed up a minute after it changes. Google lets this page stay signed in for about an hour at a time, so after that, backups pause until you press Reconnect.',
+    busy: 'Backing up to ' + folder + '…',
+    idle: Backup.done ? 'Backed up to ' + folder + '. Last backup: ' + when(Backup.done) + '.' : 'Backups to ' + folder + ' are on.',
+    paused: 'Backups to Google Drive are paused, because Google lets this page stay signed in for about an hour at a time. Press Reconnect to go on.',
+    error: 'Couldn\'t back up to Google Drive: ' + Backup.error + '. The page tries again in a few minutes.',
+  }[status];
+  $('drive-box').hidden = !driveAvailable();
+  $('drive-text').textContent = text;
+  $('drive-connect').hidden = status !== 'off';
+  $('drive-reconnect').hidden = status !== 'paused';
+  $('drive-restore').hidden = status === 'off' || status === 'paused';
+  $('drive-stop').hidden = status === 'off';
+  const bar = $('drive-status');
+  bar.hidden = !driveAvailable() || status === 'off';
+  bar.textContent = { busy: 'Backing up…', idle: Backup.done ? 'Backed up' : 'Backup on', paused: 'Reconnect Drive', error: 'Backup failed' }[status] || '';
+  bar.title = text;
+  // It looks like a button only when the GM needs to press it.
+  bar.classList.toggle('ghost', status === 'idle' || status === 'busy');
+}
+// Sends the GM to Google to sign in, in a popup, so the map stays open here. Google sends the popup back to
+// this page with a token, which takeGoogleReply saves for this tab to pick up.
+function connectDrive() {
+  const request = { state: randomId(16), popup: true, back: '' };
+  pref('google-request', JSON.stringify(request));
+  const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID, redirect_uri: location.origin + location.pathname, response_type: 'token',
+    scope: DRIVE_SCOPE, include_granted_scopes: 'true', state: request.state,
+  });
+  if (window.open(url, 'google-sign-in', 'popup,width=500,height=650')) return;
+  // The browser blocked the popup: sign in in this tab, and come back to this screen after.
+  pref('google-request', JSON.stringify({ ...request, popup: false, back: location.hash }));
+  flushSave().then(() => location.assign(url));
+}
+// Google sends the GM back to this page with the sign-in's result after the "#". The page takes it out of the
+// address at once, so the token doesn't stay in the history. In the popup, the page then closes.
+function takeGoogleReply() {
+  if (!/[#&](access_token|error)=/.test(location.hash)) return;
+  let request = null;
+  try { request = JSON.parse(pref('google-request')); } catch { /* no sign-in was started here */ }
+  pref('google-request', null);
+  const got = parseGoogleReply(location.hash, request, Date.now()), popup = !!(request && request.popup);
+  history.replaceState(null, '', location.pathname + location.search + ((!popup && request && request.back) || ''));
+  const say = (text) => { if (popup) S.homeMessage = text; else toast(text, 8000); };
+  if (got.error) { say('Google Drive backup isn\'t on: ' + got.error + '.'); return; }
+  pref('google-token', JSON.stringify(got.token));
+  pref('drive', 'on');
+  say(popup ? 'You\'re signed in to Google Drive. You can close this window.' : 'You\'re signed in to Google Drive.');
+  if (popup) window.close();
+}
+function stopDrive() {
+  pref('drive', null);
+  pref('google-token', null);
+  clearTimeout(Backup.timer);
+  Object.assign(Backup, { timer: 0, error: '', done: 0 });
+  renderDrive();
+}
+async function openRestore() {
+  const text = $('drive-dlg-text');
+  $('drive-list').replaceChildren();
+  text.textContent = 'Looking in your Google Drive…';
+  $('drive-dlg').showModal();
+  let backups;
+  try { backups = await listBackups(userDrive()); } catch (e) {
+    if (e.auth) { pref('google-token', null); renderDrive(); }
+    text.textContent = e.auth ? 'Google needs you to sign in again. Close this, and press Reconnect.' : 'Couldn\'t look in Google Drive: ' + errText(e) + '.';
+    return;
+  }
+  text.textContent = backups.length ? 'Pick a map to bring back into this browser, with its tiles.' : 'There are no map backups in your Google Drive yet.';
+  $('drive-list').replaceChildren(...backups.map((b) => h('li', null,
+    h('div', { class: 'open' }, h('b', null, b.name), h('span', null, 'backed up ' + when(b.updated))),
+    h('button', { type: 'button', class: 'small-btn', onclick: (e) => restoreFromDrive(b, e.currentTarget) }, 'Restore'))));
+}
+async function restoreFromDrive(entry, button) {
+  button.disabled = true;
+  button.textContent = 'Restoring…';
+  let got;
+  try { got = await restoreBackup(userDrive(), entry); } catch (e) {
+    button.disabled = false;
+    button.textContent = 'Restore';
+    if (e.auth) { pref('google-token', null); renderDrive(); }
+    toast(e.auth ? 'Google needs you to sign in again. Press Reconnect, then try again.' : 'Couldn\'t restore it: ' + errText(e) + '.', 8000);
+    return;
+  }
+  $('drive-dlg').close();
+  if (got.missing) alert(plural(got.missing, 'tile') + ' of this map couldn\'t be restored: Drive doesn\'t have them, or they\'re damaged.');
+  await addMap(got.map, got.assets);
 }
 
 /* ===================== THE GM'S SESSION ===================== */
@@ -2284,7 +2626,7 @@ async function flushSave() {
   clearTimeout(S.saveTimer);
   if (!S.dirty || !S.map) return;
   S.dirty = false;
-  try { await Store.putMap(S.map); } catch (e) { S.dirty = true; toast('Couldn\'t save the map: ' + errText(e) + '. Export it to keep your work.', 8000); }
+  try { await Store.putMap(S.map); backupSoon(); } catch (e) { S.dirty = true; toast('Couldn\'t save the map: ' + errText(e) + '. Export it to keep your work.', 8000); }
 }
 
 function setTool(tool) { S.tool = tool; S.view.hover = []; renderTools(); S.view.request(); }
@@ -2966,6 +3308,7 @@ function exportMap() {
 
 /* ===================== WIRING ===================== */
 function boot() {
+  takeGoogleReply();
   S.view = new MapView($('map'), viewHooks);
   $('new-map-btn').onclick = () => openNewMapDialog();
   $('nm-cancel').onclick = () => $('new-map-dlg').close();
@@ -2977,6 +3320,18 @@ function boot() {
     $('storage-status').textContent = ok ? 'Done: the browser won\'t delete your maps to free up space. Exporting a copy is still a good idea.' : 'The browser said no for now. Browsers decide by how much a site is used, so ask again later, and export your maps to be safe.';
     $('persist-btn').hidden = ok;
   };
+  $('drive-connect').onclick = connectDrive;
+  $('drive-reconnect').onclick = connectDrive;
+  $('drive-restore').onclick = openRestore;
+  $('drive-stop').onclick = () => { if (confirm('Stop backing up to Google Drive? This browser forgets the Google sign-in. Your backups stay in Drive.')) stopDrive(); };
+  $('drive-close').onclick = () => $('drive-dlg').close();
+  $('drive-status').onclick = () => {
+    const status = driveStatus();
+    if (status === 'paused') connectDrive(); else if (status === 'error') backupNow(); else toast($('drive-status').title, 6000);
+  };
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORE_NAME + ':drive' || e.key === STORE_NAME + ':google-token') { renderDrive(); backupNow(); }
+  });
   $('back-btn').onclick = () => goHome();
   $('map-name').addEventListener('change', (e) => { const v = e.target.value.trim(); if (v) edit({ t: 'meta', name: v.slice(0, LIMITS.name) }); else e.target.value = S.map.name; });
   $('map-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
@@ -3047,10 +3402,17 @@ function boot() {
   S.view.coords = $('coords-box').checked;
   $('coords-box').onchange = (e) => { S.view.coords = e.target.checked; pref('coords', e.target.checked ? '1' : '0'); S.view.request(); };
   document.addEventListener('keydown', onKey);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushSave(); flushPlayer(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') return;
+    flushPlayer();
+    // A backup that is waiting goes now, in case the page is closing.
+    flushSave().then(() => { if (Backup.timer) backupNow(); });
+  });
   window.addEventListener('pagehide', () => { flushSave(); flushPlayer(); });
   window.addEventListener('beforeunload', (e) => { if (TI.running) e.preventDefault(); });
   window.addEventListener('hashchange', () => { if (location.hash !== '#test') route(); });
+  renderDrive();
+  backupSoon(5000);
   route();
 }
 function onKey(e) {
@@ -3139,6 +3501,59 @@ function fakeChannelPair() {
   }
   return { a, b, open() { a.readyState = b.readyState = 'open'; a.dispatchEvent(new Event('open')); b.dispatchEvent(new Event('open')); } };
 }
+// The parts of the Google Drive API that the backup uses, in memory. Like Drive, it refuses a bad token and
+// a `parents` field in an update, and a file in a trashed folder counts as trashed. It lists at most two files
+// a page, so the page has to follow nextPageToken.
+// `log` records each call as "list", "folder", "get", or "create"/"update" and the file's type.
+function fakeDrive() {
+  const files = new Map(), log = [], drive = { files, log, token: 'token-1' };
+  let next = 1;
+  const reply = (status, body) => new Response(body instanceof Uint8Array ? body : JSON.stringify(body), { status });
+  const find = (hay, needle, from) => {
+    outer: for (let i = from; i <= hay.length - needle.length; i++) {
+      for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer;
+      return i;
+    }
+    return -1;
+  };
+  // A multipart/related body: the metadata as JSON, then the file's bytes.
+  async function multipart(body, type) {
+    const b = new Uint8Array(await new Response(body).arrayBuffer()), mark = '--' + /boundary=(\S+)/.exec(type)[1];
+    const gap = utf8.encode('\r\n\r\n'), start = find(b, gap, 0) + 4, end = find(b, utf8.encode('\r\n' + mark + '\r\n'), start);
+    const dataStart = find(b, gap, end) + 4, dataEnd = find(b, utf8.encode('\r\n' + mark + '--'), dataStart);
+    return { meta: JSON.parse(utf8d.decode(b.subarray(start, end))), bytes: b.slice(dataStart, dataEnd) };
+  }
+  const trashed = (f) => f.trashed || f.parents.some((p) => files.has(p) && trashed(files.get(p)));
+  const make = (meta, bytes) => {
+    const f = { id: 'f' + next++, name: meta.name, mimeType: meta.mimeType, parents: meta.parents || ['root'], appProperties: { ...meta.appProperties }, bytes, trashed: false };
+    files.set(f.id, f);
+    return { id: f.id };
+  };
+  drive.send = async (url, opts = {}) => {
+    const u = new URL(url), method = opts.method || 'GET', id = (/\/files\/([^/?]+)$/.exec(u.pathname) || [])[1], q = u.searchParams;
+    if ((opts.headers || {}).Authorization !== 'Bearer ' + drive.token) return reply(401, { error: { message: 'Invalid Credentials' } });
+    if (method === 'GET' && !id) {
+      log.push('list');
+      const has = /^appProperties has \{ key='(\w+)' and value='([\w-]+)' \} and trashed = false$/.exec(q.get('q')), within = /^'([\w-]+)' in parents and trashed = false$/.exec(q.get('q'));
+      if (!has && !within) return reply(400, { error: { message: 'Invalid query' } });
+      const all = [...files.values()].filter((f) => !trashed(f) && (has ? f.appProperties[has[1]] === has[2] : f.parents.includes(within[1])));
+      const from = +(q.get('pageToken') || 0), page = all.slice(from, from + Math.min(2, +q.get('pageSize') || 100));
+      return reply(200, { files: page.map((f) => ({ id: f.id, name: f.name, appProperties: f.appProperties })), ...(from + 2 < all.length ? { nextPageToken: String(from + 2) } : {}) });
+    }
+    const f = id && files.get(id);
+    if (id && (!f || trashed(f))) return reply(404, { error: { message: 'File not found: ' + id } });
+    if (method === 'GET' && q.get('alt') === 'media') { log.push('get'); return reply(200, f.bytes); }
+    if (method === 'POST' && u.pathname === '/drive/v3/files') { const meta = JSON.parse(opts.body); log.push('folder'); return reply(200, make(meta, null)); }
+    if (q.get('uploadType') !== 'multipart') return reply(400, { error: { message: 'Unexpected request' } });
+    const { meta, bytes } = await multipart(opts.body, opts.headers['Content-Type']);
+    if (method === 'POST') { log.push('create ' + meta.mimeType); return reply(200, make(meta, bytes)); }
+    if (meta.parents) return reply(403, { error: { message: 'The parents field is not directly writable in update requests.' } });
+    log.push('update ' + meta.mimeType);
+    Object.assign(f, { name: meta.name, mimeType: meta.mimeType, appProperties: { ...f.appProperties, ...meta.appProperties }, bytes });
+    return reply(200, { id: f.id });
+  };
+  return drive;
+}
 const deleteDb = (name) => new Promise((resolve) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => resolve(); });
 // Runs fn once the page is done opening or closing a session, as route() does.
 function inTurn(fn) { const p = S.busy.then(fn); S.busy = p.catch(() => {}); return p; }
@@ -3152,7 +3567,9 @@ async function selfTest() {
   const part = async (name, fn) => {
     try { await fn(); } catch (e) { total++; failures.push(name + ': threw ' + errText(e)); }
   };
-  const forget = () => { for (const k of ['player-key', 'name', 'coords']) pref(k, null); };
+  const forget = () => {
+    for (const k of ['player-key', 'name', 'coords', 'drive', 'google-token', 'google-request']) pref(k, null);
+  };
   await S.busy;
   // Start from an empty database. The store opens a new one when it's next used.
   await Store.close();
@@ -3336,6 +3753,103 @@ async function selfTest() {
     ok((await Store.listJoined()).length === 1 && (await Store.getAssets('j:abcd')).size === 1, 'a player\'s copy of a map is kept, with its tiles');
     await Store.deleteJoined('abcd');
     ok((await Store.listJoined()).length === 0 && (await Store.getAssets('j:abcd')).size === 0, 'forgetting a joined map deletes its tiles');
+  });
+
+  await part('Google Drive backup', async () => {
+    for (const m of await Store.listMaps()) await Store.deleteMap(m.id);
+    const fake = fakeDrive(), drive = makeDrive(fake.send, () => 'token-1'), count = (kind) => fake.log.filter((x) => x === kind).length;
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5)); // so each save gets a later time
+    const red = await testTile('pointy', HEX_W, 160, '#ff0000'), blue = await testTile('pointy', HEX_W, 160, '#0000ff'), green = await testTile('pointy', HEX_W, 160, '#00ff00');
+    const [R, B, G] = await Promise.all([red, blue, green].map(async (b) => toHex(await sha256(b))));
+    const a = newMap({ name: 'Marsh: west', orientation: 'pointy', cols: 4, rows: 3 });
+    a.tilesets.push({ id: 'ab', name: 'Wet', hexWidth: HEX_W, tiles: [{ sha: R, name: 'red', folder: '' }, { sha: B, name: 'blue', folder: '' }] });
+    applyOp(a, { t: 'tiles', layer: a.layers[0].id, set: { '0,0': [R, 0], '1,0': [B, 2] } });
+    applyOp(a, { t: 'hex', key: '0,0', set: { label: 'Ford', gm: 'The ford floods at night.' } });
+    a.share = { secret: randomId(16), sk: toHex(Schnorr.secretKey()), on: false };
+    await Store.putAssets(a.id, [[R, red], [B, blue]]);
+    await Store.putMap(a);
+
+    ok(await backupMaps(drive) === 1, 'the first backup uploads the map');
+    const folders = [...fake.files.values()].filter((f) => f.mimeType === 'application/vnd.google-apps.folder');
+    const root = folders.find((f) => f.parents[0] === 'root'), tiles = folders.find((f) => f.parents[0] === (root && root.id));
+    ok(folders.length === 2 && root && root.name === 'Hexcrawl map backups' && tiles && tiles.name === 'Tiles', 'it makes a backup folder in My Drive, with a Tiles folder in it', folders.map((f) => f.name));
+    ok(count('create image/png') === 2 && [...fake.files.values()].filter((f) => f.parents[0] === tiles.id).map((f) => f.name).sort().join() === [R + '.png', B + '.png'].sort().join(), 'each tile goes to the Tiles folder, named by its hash');
+    const file = () => [...fake.files.values()].find((f) => f.appProperties.map === a.id);
+    ok(file() && file().parents[0] === root.id && file().name === 'Marsh: west.json.gz' && file().mimeType === 'application/gzip', 'the map goes to the backup folder, under its name', file() && file().name);
+    const inDrive = JSON.parse(utf8d.decode(await inflate(file().bytes, 'gzip', 1 << 24)));
+    ok(canon(inDrive.map) === canon(a) && !inDrive.assets, 'the map file holds the whole map, without its tiles');
+
+    const calls = fake.log.length;
+    ok(await backupMaps(drive) === 0 && fake.log.slice(calls).every((x) => x === 'list'), 'with no change, a backup only looks', fake.log.slice(calls));
+    await tick();
+    applyOp(a, { t: 'meta', name: 'Marsh, east' });
+    await Store.putMap(a);
+    ok(await backupMaps(drive) === 1 && count('update application/gzip') === 1 && count('create image/png') === 2, 'after an edit, a backup replaces the map file and sends no tiles');
+    ok(file().name === 'Marsh, east.json.gz', 'a renamed map\'s file is renamed', file().name);
+
+    const b = newMap({ name: 'Hills', orientation: 'flat', cols: 2, rows: 2 });
+    applyOp(b, { t: 'tiles', layer: b.layers[0].id, set: { '0,0': [R, 0], '1,0': [G, 0] } });
+    await Store.putAssets(b.id, [[R, red], [G, green]]);
+    await Store.putMap(b);
+    ok(await backupMaps(drive) === 1 && count('create image/png') === 3, 'a tile already in Drive isn\'t sent again for another map');
+
+    // Another device backed up a later version of map a.
+    file().appProperties.updated = String(Date.now() + 60000);
+    await tick();
+    await Store.putMap(a);
+    ok(await backupMaps(drive) === 0 && count('update application/gzip') === 1, 'a backup doesn\'t replace a later version from another device');
+
+    const list = await listBackups(drive);
+    ok(list.length === 2 && list[0].map === a.id && list[0].name === 'Marsh, east' && list[1].map === b.id, 'the list of backups is newest first, by name', list);
+    const back = await restoreBackup(drive, list[0]);
+    ok(canon(back.map) === canon(a), 'a restored map is the map as it was backed up');
+    ok(back.missing === 0 && back.assets.size === 2 && toHex(back.assets.get(R)) === toHex(red) && toHex(back.assets.get(B)) === toHex(blue), 'its tiles come back too');
+    [...fake.files.values()].find((f) => f.name === R + '.png').bytes[60] ^= 1;
+    const damaged = await restoreBackup(drive, list[0]);
+    ok(damaged.missing === 1 && !damaged.assets.has(R) && damaged.assets.has(B), 'a tile that doesn\'t match its hash is left out, and counted');
+
+    // The GM put the backup folder in the trash.
+    root.trashed = true;
+    await tick();
+    await Store.putMap(a);
+    ok(await backupMaps(drive) === 2 && count('folder') === 4 && count('create image/png') === 6, 'with its folder gone, a backup starts a new one');
+
+    let err = null;
+    fake.token = 'token-2';
+    try { await backupMaps(drive); } catch (e) { err = e; }
+    ok(err && err.auth, 'a token Google refuses is reported as a sign-in problem', err && errText(err));
+    err = null;
+    try { await backupMaps(makeDrive(fake.send, () => null)); } catch (e) { err = e; }
+    ok(err && err.auth, 'with no token, a backup asks for a sign-in');
+    for (const m of await Store.listMaps()) await Store.deleteMap(m.id);
+
+    // Google's reply to a sign-in.
+    const request = { state: 'abc' }, scope = DRIVE_SCOPE + ' https://www.googleapis.com/auth/userinfo.email';
+    const got = parseGoogleReply('#state=abc&access_token=tok&token_type=Bearer&expires_in=3599&scope=' + encodeURIComponent(scope), request, 1000);
+    ok(got.token && got.token.accessToken === 'tok' && got.token.expiresAt === 1000 + 3599000, 'a sign-in reply gives the token and when it expires', got);
+    ok(parseGoogleReply('#state=xyz&access_token=tok&scope=' + encodeURIComponent(DRIVE_SCOPE), request, 0).error, 'a reply to some other sign-in is refused');
+    ok(parseGoogleReply('#state=abc&access_token=tok&scope=' + encodeURIComponent(DRIVE_SCOPE), null, 0).error, 'a reply when no sign-in was started is refused');
+    ok(parseGoogleReply('#state=abc&error=access_denied', request, 0).error, 'a sign-in the GM turned down is reported');
+    ok(parseGoogleReply('#state=abc&access_token=tok&scope=email', request, 0).error, 'a sign-in without Drive access is reported');
+
+    // The backup as the page runs it: paused without a token, otherwise backing up and saying when.
+    ok(!driveAvailable(), 'Drive backup isn\'t offered where Google can\'t send the sign-in back to the page (a file)');
+    const m = newMap({ name: 'Bog', orientation: 'pointy', cols: 2, rows: 2 });
+    await Store.putMap(m);
+    fake.token = 'token-3';
+    const send = Backup.send;
+    Backup.send = fake.send;
+    pref('drive', 'on');
+    pref('google-token', JSON.stringify({ accessToken: 'token-3', expiresAt: Date.now() + 3600000 }));
+    await backupNow();
+    ok(driveStatus() === 'idle' && /^Backed up/.test($('drive-text').textContent) && [...fake.files.values()].some((f) => f.appProperties.map === m.id), 'with a token, the page backs up and says so', $('drive-text').textContent);
+    pref('google-token', JSON.stringify({ accessToken: 'token-3', expiresAt: Date.now() + 1000 }));
+    await backupNow();
+    ok(driveStatus() === 'paused' && !$('drive-reconnect').hidden && /paused/.test($('drive-text').textContent), 'when the sign-in runs out, backups pause and offer Reconnect', $('drive-text').textContent);
+    stopDrive();
+    ok(driveStatus() === 'off' && pref('drive') === null && pref('google-token') === null, 'stopping forgets the sign-in');
+    Backup.send = send;
+    await Store.deleteMap(m.id);
   });
 
   await part('tile import', async () => {
