@@ -56,7 +56,9 @@
       time; after that, sync pauses until you press Reconnect.
     - A folder on this computer, in Chrome and Edge: maps/ holds a JSON
       file for each map, which Import can open (without its tiles), and
-      tiles/ holds each tile as a PNG. In Dropbox, OneDrive or the like,
+      tiles/ holds each tile as a PNG. Like an exported file, a map file
+      holds the whole map, GM notes and all, and the key for its player
+      link, so keep the folder private. In Dropbox, OneDrive or the like,
       the folder syncs on from there. After a reload, the browser asks you
       to allow the page to use the folder again.
     - Your other device: press "Show a code" on one, and type the code on
@@ -87,13 +89,13 @@
   server, so a player behind a strict network (some mobile and office
   networks) may not get through.
 
-  How two devices pair: the code is 8 random characters, 40 bits. Both
+  How two devices pair: the code is 10 random characters, 50 bits. Both
   devices turn it into a room through 600,000 rounds of PBKDF2, meet there
   through the relays as players meet the GM, and connect with WebRTC. A
   relay sees the room, and could try codes until one matches, but each try
-  costs as much work as the devices did. To stand in for a device, it
-  would have to find the code within the 10 minutes the code works. Found
-  later, the code shows only how the devices connected.
+  costs as much work as the devices did: trying every code would keep a
+  fast graphics card busy for thousands of years. Found later, a code
+  shows only how the devices connected.
 
   Network access: WebSockets to the Nostr relays in RELAYS (also listed in
   the Content-Security-Policy's connect-src), and requests to the STUN
@@ -479,7 +481,7 @@
       <button type="button" id="peer-show">Show a code</button>
       <span class="muted small">or type one:</span>
       <form id="peer-form" class="pair-form">
-        <input id="peer-input" maxlength="12" placeholder="XXXX-XXXX" aria-label="Code from your other device" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <input id="peer-input" maxlength="14" placeholder="XXXXX-XXXXX" aria-label="Code from your other device" autocomplete="off" autocapitalize="characters" spellcheck="false">
         <button id="peer-go">Connect</button>
       </form>
     </div>
@@ -2549,21 +2551,22 @@ class Guest {
 
 /* ===================== PAIRING THE GM'S DEVICES ===================== */
 // The GM can sync two of their own devices directly, while both have the page open. One shows a code, and
-// the GM types it on the other. The code is 8 characters of Crockford's base 32: 40 random bits. Both devices
+// the GM types it on the other. The code is 10 characters of Crockford's base 32: 50 random bits. Both devices
 // make the same room from it, through PBKDF2 with many rounds, and meet there through the relays, as
-// players meet the GM. A relay sees the room's topic as soon as a device listens there, and could try codes
-// until one gives that topic, but each try costs as much work as the devices did: up to 2^40 tries. To stand
-// in for a device, it would have to find the code within the 10 minutes the code works, and before the other
-// device connects. Found later, the code would only show how the devices connected: the maps go over WebRTC,
-// whose keys never reach the relays. A code works for one connection.
+// players meet the GM. A relay sees the room's topic as soon as a device listens there, so it could try codes
+// until one gives that topic. Each try costs as much work as the devices did. A device knows only the code,
+// so the salt can't change from one code to the next, and the tries could be made once, ahead of time, for
+// every pairing to come. That's why the code has 50 bits: trying every one would keep a fast GPU busy for
+// thousands of years. Found after the devices connect, a code shows only how they connected: the maps go over
+// WebRTC, whose keys never reach the relays. A code works for one connection.
 const PAIR_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', PAIR_ROUNDS = 600000, PAIR_MS = 10 * 60000;
-const makePairCode = () => Array.from(randomBytes(8), (b) => PAIR_ALPHABET[b & 31]).join('');
-const showPairCode = (code) => code.slice(0, 4) + '-' + code.slice(4);
+const makePairCode = () => Array.from(randomBytes(10), (b) => PAIR_ALPHABET[b & 31]).join('');
+const showPairCode = (code) => code.slice(0, 5) + '-' + code.slice(5);
 // The code the GM typed, or null. As Crockford intended, case, spaces and dashes don't matter, O reads as 0,
 // and I and L read as 1.
 function readPairCode(text) {
   const s = String(text).toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-  return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(s) ? s : null;
+  return /^[0-9A-HJKMNP-TV-Z]{10}$/.test(s) ? s : null;
 }
 async function pairRoom(code, rounds = PAIR_ROUNDS) {
   const base = await crypto.subtle.importKey('raw', utf8.encode(code), 'PBKDF2', false, ['deriveBits']);
@@ -3188,7 +3191,7 @@ async function startPairing(code, shows) {
 async function enterCode(text) {
   const code = readPairCode(text);
   if (code) { await startPairing(code, false); return; }
-  Sync.peer.error = 'That code isn\'t right: a code has 8 letters and digits, like K7Q2-MX4D.';
+  Sync.peer.error = 'That code isn\'t right: a code has 10 letters and digits, like K7Q2M-X4D9P.';
   renderSync();
 }
 // The device the code was typed on `leads`: it runs sync for both. Both sync at once, so the other one asks
@@ -3232,7 +3235,7 @@ function driveText(status) {
 }
 function folderText(status) {
   const f = Sync.folder;
-  if (status === 'off') return folderAvailable() ? 'Sync your maps with a folder on this computer, as a file for each map. If the folder is in Dropbox, OneDrive or the like, that syncs it on.' : 'This browser can\'t sync with a folder. Chrome and Edge on a computer can.';
+  if (status === 'off') return folderAvailable() ? 'Sync your maps with a folder on this computer, as a file for each map. If the folder is in Dropbox, OneDrive or the like, that syncs it on. The files hold whole maps, with your notes and the keys to your player links, so keep the folder private.' : 'This browser can\'t sync with a folder. Chrome and Edge on a computer can.';
   if (status === 'paused') return 'Paused, because the browser needs your OK to use the folder "' + f.dir.name + '" again. Press Allow.';
   return 'The folder "' + f.dir.name + '". ' + placeText('folder', status);
 }
@@ -4758,6 +4761,16 @@ async function selfTest() {
     r = await syncWith(driveReplica(drive), a);
     ok(r.skipped.length === 2 && /damaged/.test(r.skipped.find((x) => x.id === 'm0123456789abcdef').why) && /newer version/.test(r.skipped.find((x) => x.id === later.id).why) && file(n.id), 'a damaged file, or one from a newer version of the page, is skipped, and the rest still sync', r.skipped);
     ok(!(await A.getMap('m0123456789abcdef')) && !(await A.getMap(later.id)), 'nothing comes from a skipped file');
+
+    // Two devices that send a new map at the same moment leave two files for it.
+    const first = file(n.id), firstBytes = first.bytes;
+    const dup = fake.add({ name: n.id + '.json.gz', mimeType: 'application/gzip', appProperties: { map: n.id, v0: 'cccccccc:1' } }, await gzip(utf8.encode(recordFile({ vv: { cccccccc: 1 }, updated: 1, map: { ...n, name: 'Sent at the same moment' } }))));
+    r = await syncWith(driveReplica(drive), a);
+    ok(r.pushed + r.pulled + r.copies === 0 && (await A.listMaps()).every((x) => !/Sent at the same moment/.test(x.name)), 'when Drive has two files for a map, sync goes by the older one', r);
+    n.name = 'Fine, renamed';
+    await A.putMap(n);
+    r = await syncWith(driveReplica(drive), a);
+    ok(r.pushed === 1 && first.bytes !== firstBytes && (await content(n.id)).map.name === 'Fine, renamed' && fake.files.get(dup.id).appProperties.v0 === 'cccccccc:1', 'and changes go to the older one', r);
     const big = newMap({ name: 'Big', orientation: 'pointy', cols: 2, rows: 2 });
     await A.putMap(big);
     r = await syncWith(driveReplica(drive, 100), a);
@@ -4996,11 +5009,11 @@ async function selfTest() {
 
   await part('pairing two devices', async () => {
     const code = makePairCode();
-    ok(/^[0-9A-HJKMNP-TV-Z]{8}$/.test(code) && code !== makePairCode(), 'a pairing code is 8 random characters with no I, L, O or U', code);
-    ok(showPairCode('K7Q2MX4D') === 'K7Q2-MX4D' && readPairCode(' k7q2-mx4d ') === 'K7Q2MX4D', 'a code shows in two halves, and reads back however it was typed');
-    ok(readPairCode('O1L2-I3OO') === '0112-1300'.replace('-', '') && readPairCode('K7Q2MX4U') === null && readPairCode('K7Q2MX4') === null, 'O reads as 0, I and L as 1, and a code with U or of the wrong length is refused');
+    ok(/^[0-9A-HJKMNP-TV-Z]{10}$/.test(code) && code !== makePairCode(), 'a pairing code is 10 random characters with no I, L, O or U', code);
+    ok(showPairCode('K7Q2MX4D9P') === 'K7Q2M-X4D9P' && readPairCode(' k7q2m-x4d9p ') === 'K7Q2MX4D9P', 'a code shows in two halves, and reads back however it was typed');
+    ok(readPairCode('O1L2I-3OO45') === '0112130045' && readPairCode('K7Q2MX4D9U') === null && readPairCode('K7Q2MX4D9') === null && readPairCode('K7Q2MX4D9PA') === null, 'O reads as 0, I and L as 1, and a code with U or of the wrong length is refused');
     ok(PAIR_ROUNDS >= 600000, 'a code goes through at least 600,000 rounds of PBKDF2');
-    const [r1, r2, r3] = await Promise.all([pairRoom('K7Q2MX4D', 1000), pairRoom('K7Q2MX4D', 1000), pairRoom('K7Q2MX4E', 1000)]);
+    const [r1, r2, r3] = await Promise.all([pairRoom('K7Q2MX4D9P', 1000), pairRoom('K7Q2MX4D9P', 1000), pairRoom('K7Q2MX4D9Q', 1000)]);
     ok(r1.topic === r2.topic && r1.topic !== r3.topic && canon(await unseal(r2.key, await seal(r1.key, { a: 1 }))) === canon({ a: 1 }) && (await unseal(r3.key, await seal(r1.key, { a: 1 }))) === null, 'both devices make the same room from a code, and another code makes another');
 
     // Sync over the channel between two devices.
@@ -5348,8 +5361,9 @@ async function selfTest() {
     ok(await until(async () => (await B.getMap(away.id)).name === 'Changed on the page'), 'a change made here makes the page ask the other device to sync');
     stopPeer();
     ok(syncStatus('peer') === 'off', 'the GM can disconnect');
-    await enterCode('K7Q2-MX4');
-    ok(syncStatus('peer') === 'off' && /isn't right/.test($('peer-text').textContent), 'a code typed wrong is refused before anything connects', $('peer-text').textContent);
+    await enterCode('K7Q2-MX4D');
+    const example = (/like (\S+?)\./.exec($('peer-text').textContent) || [])[1] || '';
+    ok(syncStatus('peer') === 'off' && /isn't right/.test($('peer-text').textContent) && readPairCode(example) !== null, 'a code typed wrong is refused before anything connects, with an example of a right one', $('peer-text').textContent);
 
     Sync.drive.send = send;
     for (const [k, d] of delays) Sync[k].delay = d;
