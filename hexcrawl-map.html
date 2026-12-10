@@ -1128,9 +1128,10 @@ async function scaleTile(img, hexWidth) {
 // drive.file scope, so it sees the files it made there and nothing else. In the backup folder, each map is a
 // gzipped map file without its tiles, named after the map. The tiles go to a Tiles folder inside it, one PNG
 // per tile named by its hash, so a tile is sent once however many maps use it.
-// GOOGLE_CLIENT_ID is the OAuth client ID (type "Web application") of whoever hosts the page. Its authorized
-// redirect URI must be the page's own address. With no client ID, the page doesn't offer Drive backup.
-const GOOGLE_CLIENT_ID = '';
+// GOOGLE_CLIENT_ID is an OAuth client ID (type "Web application") whose authorized redirect URI is the page's
+// own address. This one is registered for porta-pages.pages.dev; a copy hosted anywhere else needs its own.
+// With no client ID, the page doesn't offer Drive backup.
+const GOOGLE_CLIENT_ID = '951003282512-pabbttkbm0d64n5qjndetcbkqspkgqhq.apps.googleusercontent.com';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files', DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const BACKUP_FOLDER = 'Hexcrawl map backups';
