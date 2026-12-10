@@ -40,21 +40,40 @@
   it. "View as player" shows exactly what players get.
 
   Saving: everything is kept in this browser (IndexedDB). Browsers can
-  delete it, so back your maps up. "Export" saves a map to a file, which
-  holds the map, its tiles, and the key for its player link, so keep it
-  private. "Import a map file" opens one again, on this or another device.
-  Or press "Back up to Google Drive" on the home page and sign in with
-  Google. The page then backs each map up a minute after it changes, to a
-  "Hexcrawl map backups" folder in your Drive, and "Restore from Drive"
-  brings a map back, on this or another device. The page can see only the
-  files it made in your Drive. Google lets it stay signed in for about an
-  hour at a time; after that, backups pause until you press Reconnect. If
-  you change one map on two devices, the backup keeps the one saved last.
+  delete it, so keep your maps somewhere else too. "Export" saves a map to
+  a file, which holds the map, its tiles, and the key for its player link,
+  so keep it private. "Import a map file" opens one again, on this or
+  another device.
 
-  Google Drive backup needs the page on an HTTPS address, and a Google
-  Cloud OAuth client ID (type "Web application") in GOOGLE_CLIENT_ID whose
-  authorized redirect URI is that address. Without one, the page doesn't
-  offer it.
+  Backup and sync: "Backup and sync", on the home page, connects other
+  places to keep your maps in, as many as you like. Each gets every change
+  made here, and changes made there come here, so a map changed on one
+  device reaches the others. If one place stops working, the others still
+  have your maps. The places:
+    - Google Drive: a hidden folder in your Drive that only this page can
+      see. Drive shows its size, and can delete it, under Settings, Manage
+      apps. Google lets the page stay signed in for about an hour at a
+      time; after that, sync pauses until you press Reconnect.
+    - A folder on this computer, in Chrome and Edge: maps/ holds a JSON
+      file for each map, which Import can open (without its tiles), and
+      tiles/ holds each tile as a PNG. In Dropbox, OneDrive or the like,
+      the folder syncs on from there. After a reload, the browser asks you
+      to allow the page to use the folder again.
+    - Your other device: press "Show a code" on one, and type the code on
+      the other. The two connect directly, sync, and go on syncing while
+      the page is open on both. A code works once, for 10 minutes.
+  Sync doesn't change a map while it's open: the page shows "Reload map"
+  instead. A map changed in two places before they synced is kept twice:
+  the version from elsewhere becomes a separate map, named "(other
+  version)". If a map was deleted in one place and changed in another, the
+  change wins. Otherwise, deleting a map deletes it in every place, so
+  there's no undelete.
+
+  Google Drive needs the page on an HTTPS address, and a Google Cloud
+  OAuth client ID (type "Web application") in GOOGLE_CLIENT_ID whose
+  authorized redirect URI is that address. The page asks only for the
+  drive.appdata scope, which is the hidden folder. Without a client ID,
+  the page doesn't offer Drive.
 
   How players reach the GM (no server of our own): the player link holds a
   random room secret and the GM's public key. Both sides open WebSockets
@@ -68,22 +87,33 @@
   server, so a player behind a strict network (some mobile and office
   networks) may not get through.
 
+  How two devices pair: the code is 8 random characters, 40 bits. Both
+  devices turn it into a room through 600,000 rounds of PBKDF2, meet there
+  through the relays as players meet the GM, and connect with WebRTC. A
+  relay sees the room, and could try codes until one matches, but each try
+  costs as much work as the devices did. To stand in for a device, it
+  would have to find the code within the 10 minutes the code works. Found
+  later, the code shows only how the devices connected.
+
   Network access: WebSockets to the Nostr relays in RELAYS (also listed in
   the Content-Security-Policy's connect-src), and requests to the STUN
-  servers in STUN, only while the GM shares a map or a player opens a link.
-  With Drive backup on, requests to www.googleapis.com (also in
-  connect-src), and Google's sign-in page, accounts.google.com, in a popup
-  window. The page loads nothing else.
+  servers in STUN, only while the GM shares a map, a player opens a link,
+  or two devices pair. With Google Drive connected, requests to
+  www.googleapis.com (also in connect-src), and Google's sign-in page,
+  accounts.google.com, in a popup window. The page loads nothing else.
 
   Limits: players see the map live only while the GM's map is open with
   sharing on. Players learn the map's size, and which hexes are revealed.
   What a player once saw, they can keep. Undo covers this session only.
+  Sharing is part of the map, so it syncs: open a shared map on two
+  devices at once, and both host it, each with its own version.
 
   Open this file with #test at the end of the URL to run the built-in
   self-test of the hex math, the map edits and their undo, what players
-  receive, the sync protocol, zip reading, tile scaling, storage, the
-  Drive backup (against a stand-in for Drive) and the signatures, and show
-  the results on the page. It connects to nothing.
+  receive, zip reading, tile scaling, storage, sync between places (with
+  stand-ins for Google Drive, a folder and another device), pairing codes
+  and the signatures, and show the results on the page. It connects to
+  nothing.
 -->
 <html lang="en">
 <head>
@@ -253,6 +283,12 @@
   .linkbox { display: flex; gap: 0.4rem; }
   .linkbox input { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8125rem; }
   #peer-list { list-style: none; padding: 0; margin: 0.5rem 0 0; display: grid; gap: 0.25rem; font-size: 0.875rem; }
+  .sync-place { border-top: 1px solid var(--rule); padding: 0.6rem 0 0.25rem; }
+  .sync-place h3 { margin: 0 0 0.25rem; font-size: 0.9375rem; }
+  .sync-place p { margin: 0 0 0.5rem; font-size: 0.875rem; }
+  .pair-code { font: 600 1.75rem/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.08em; text-align: center; padding: 0.4rem; border-radius: 8px; background: var(--sunk); }
+  .pair-form { display: flex; gap: 0.4rem; }
+  .pair-form input { width: 8.5rem; font-family: ui-monospace, Menlo, Consolas, monospace; text-transform: uppercase; }
   #scale-preview { display: block; margin: 0.25rem auto 0.5rem; background: repeating-conic-gradient(var(--sunk) 0 25%, var(--panel) 0 50%) 50% / 16px 16px; border-radius: 8px; max-width: 100%; }
   progress { width: 100%; }
   .err { color: var(--danger); }
@@ -280,14 +316,9 @@
     <p id="storage-status">Maps are kept in this browser.</p>
     <div class="row"><button type="button" id="persist-btn">Ask the browser to keep them</button></div>
   </div>
-  <div class="note-box" id="drive-box" hidden>
-    <p id="drive-text"></p>
-    <div class="row">
-      <button type="button" id="drive-connect">Back up to Google Drive</button>
-      <button type="button" class="primary" id="drive-reconnect">Reconnect</button>
-      <button type="button" id="drive-restore">Restore from Drive</button>
-      <button type="button" class="ghost" id="drive-stop">Stop backing up</button>
-    </div>
+  <div class="note-box">
+    <p id="sync-summary"></p>
+    <div class="row"><button type="button" id="sync-open">Backup and sync</button></div>
   </div>
   <input type="file" id="import-map-file" accept=".json,application/json" hidden>
 </div>
@@ -298,7 +329,8 @@
     <input id="map-name" class="name-input gm-only" maxlength="80" aria-label="Map name" autocomplete="off">
     <h1 id="map-title" class="player-only"></h1>
     <span id="net-status" class="status"></span>
-    <button type="button" class="gm-only small-btn" id="drive-status" hidden></button>
+    <button type="button" class="gm-only small-btn" id="sync-status" hidden></button>
+    <button type="button" class="gm-only small-btn primary" id="stale-btn" title="This map changed in another place it syncs with. Reload it to get the changes. What you change before then is kept as a separate map." hidden>Reload map</button>
     <span class="spacer"></span>
     <button type="button" class="gm-only" id="undo-btn" title="Undo (Ctrl+Z)">Undo</button>
     <button type="button" class="gm-only" id="redo-btn" title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -418,6 +450,44 @@
   </div>
 </dialog>
 
+<dialog id="sync-dlg" aria-labelledby="sync-title">
+  <h2 id="sync-title">Backup and sync</h2>
+  <p class="muted small">Connect as many places as you like. Each gets every change to your maps, and changes made there come here. If one stops working, the others still have your maps. A map changed in two places at once is kept twice.</p>
+  <section class="sync-place">
+    <h3>Google Drive</h3>
+    <p id="drive-text"></p>
+    <div class="row">
+      <button type="button" id="drive-connect">Connect Google Drive</button>
+      <button type="button" class="primary" id="drive-reconnect">Reconnect</button>
+      <button type="button" class="ghost" id="drive-off">Stop</button>
+    </div>
+  </section>
+  <section class="sync-place">
+    <h3>A folder on this computer</h3>
+    <p id="folder-text"></p>
+    <div class="row">
+      <button type="button" id="folder-pick">Choose a folder</button>
+      <button type="button" class="primary" id="folder-allow">Allow</button>
+      <button type="button" class="ghost" id="folder-off">Stop</button>
+    </div>
+  </section>
+  <section class="sync-place">
+    <h3>Your other device</h3>
+    <p id="peer-text"></p>
+    <p id="peer-code" class="pair-code" hidden></p>
+    <div class="row" id="peer-start">
+      <button type="button" id="peer-show">Show a code</button>
+      <span class="muted small">or type one:</span>
+      <form id="peer-form" class="pair-form">
+        <input id="peer-input" maxlength="12" placeholder="XXXX-XXXX" aria-label="Code from your other device" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button id="peer-go">Connect</button>
+      </form>
+    </div>
+    <div class="row"><button type="button" class="ghost" id="peer-stop">Disconnect</button></div>
+  </section>
+  <div class="actions"><button type="button" id="sync-now">Sync now</button><span class="spacer"></span><button type="button" id="sync-close">Close</button></div>
+</dialog>
+
 <dialog id="settings-dlg" aria-labelledby="settings-title">
   <h2 id="settings-title">Map</h2>
   <div class="two">
@@ -430,13 +500,6 @@
   <p class="muted small">The file holds the map, its tiles, your notes and the key for the player link. Keep it private.</p>
   <div class="row"><button type="button" id="set-export">Export to a file</button></div>
   <div class="actions"><button type="button" id="set-delete" class="danger">Delete map</button><span class="spacer"></span><button type="button" id="set-close">Close</button></div>
-</dialog>
-
-<dialog id="drive-dlg" aria-labelledby="drive-title">
-  <h2 id="drive-title">Restore from Google Drive</h2>
-  <p id="drive-dlg-text" class="small muted"></p>
-  <ul id="drive-list" class="list"></ul>
-  <div class="actions"><button type="button" id="drive-close">Close</button></div>
 </dialog>
 
 <script>
@@ -830,27 +893,60 @@ function applyDelta(pm, d) {
   pm.seq = d.seq;
   return true;
 }
-
 /* ===================== STORAGE (IndexedDB) ===================== */
-// One database. `maps` holds each GM map whole, and `mapList` a small entry per map for the home page.
+// One database. `maps` holds each GM map whole, and `mapList` a small entry per map for the home page, with
+// the map's version. A deleted map stays in `mapList` as a marker, so sync can delete it elsewhere too.
 // `assets` holds PNG bytes under [scope, sha256]: the scope is a GM map's id, or "j:" and a joined room's id
 // for the tiles a player has received. `joined` holds a player's last copy of each map they've opened.
+// `settings` holds what localStorage can't, such as the folder the GM syncs to.
 // Bytes are kept as ArrayBuffers: WebKit refuses Blobs in IndexedDB in some contexts, such as a file:// page.
 const scopeRange = (scope) => IDBKeyRange.bound([scope], [scope, []]);
 const listEntry = (map) => ({ id: map.id, name: map.name, orientation: map.orientation, cols: map.cols, rows: map.rows, updated: Date.now(), sharing: !!(map.share && map.share.on) });
-function makeStore(name) {
+
+// A map's version is a version vector: for each device that changed the map, how many times it did. One
+// version is newer than another when it has seen every change the other has, and more. When each has
+// changes the other lacks, the map changed in two places at once, and they compare as NaN.
+function vvCompare(a, b) {
+  let newer = false, older = false;
+  for (const d of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const x = a[d] || 0, y = b[d] || 0;
+    if (x > y) newer = true; else if (x < y) older = true;
+  }
+  return newer && older ? NaN : newer ? 1 : older ? -1 : 0;
+}
+function vvMerge(a, b) {
+  const o = { ...a };
+  for (const [d, n] of Object.entries(b)) o[d] = Math.max(o[d] || 0, n);
+  return o;
+}
+const vvBump = (vv, device) => ({ ...vv, [device]: (vv[device] || 0) + 1 });
+
+function makeStore(name, device) {
   let opening = null;
   function open() {
     if (!opening) {
       opening = new Promise((resolve, reject) => {
         if (typeof indexedDB === 'undefined') { reject(new Error('this browser has no IndexedDB here')); return; }
-        const req = indexedDB.open(name, 1);
-        req.onupgradeneeded = () => {
+        const req = indexedDB.open(name, 2);
+        req.onupgradeneeded = (e) => {
           const db = req.result;
-          db.createObjectStore('maps', { keyPath: 'id' });
-          db.createObjectStore('mapList', { keyPath: 'id' });
-          db.createObjectStore('assets');
-          db.createObjectStore('joined', { keyPath: 'id' });
+          if (e.oldVersion < 1) {
+            db.createObjectStore('maps', { keyPath: 'id' });
+            db.createObjectStore('mapList', { keyPath: 'id' });
+            db.createObjectStore('assets');
+            db.createObjectStore('joined', { keyPath: 'id' });
+          }
+          if (e.oldVersion < 2) {
+            db.createObjectStore('settings');
+            // A map saved before maps had versions gets one, as if this device had just changed it. So the
+            // same map moved to another device as a file counts as changed in both places, and sync keeps both.
+            req.transaction.objectStore('mapList').openCursor().onsuccess = (ev) => {
+              const c = ev.target.result;
+              if (!c) return;
+              if (!c.value.vv) c.update({ ...c.value, vv: { [device]: 1 } });
+              c.continue();
+            };
+          }
         };
         req.onsuccess = () => {
           const db = req.result;
@@ -880,18 +976,60 @@ function makeStore(name) {
     });
   }
   return {
+    name, device,
     async close() { if (opening) { const db = await opening.catch(() => null); if (db) db.close(); opening = null; } },
-    listMaps: () => run('mapList', 'readonly', (t) => t.objectStore('mapList').getAll()),
+    listMaps: async () => (await run('mapList', 'readonly', (t) => t.objectStore('mapList').getAll())).filter((e) => !e.deleted),
+    // Every map's entry, deleted ones too.
+    heads: () => run('mapList', 'readonly', (t) => t.objectStore('mapList').getAll()),
     getMap: (id) => run('maps', 'readonly', (t) => t.objectStore('maps').get(id)),
-    putMap: (map) => run(['maps', 'mapList'], 'readwrite', (t) => { t.objectStore('maps').put(map); t.objectStore('mapList').put(listEntry(map)); }),
-    deleteMap: (id) => run(['maps', 'mapList', 'assets'], 'readwrite', (t) => {
-      t.objectStore('maps').delete(id); t.objectStore('mapList').delete(id); t.objectStore('assets').delete(scopeRange(id));
+    // A map's entry and the map, read together.
+    getRecord: (id) => run(['maps', 'mapList'], 'readonly', (t) => ({ head: t.objectStore('mapList').get(id), map: t.objectStore('maps').get(id) })),
+    // Saves a change made on this device.
+    putMap: (map) => run(['maps', 'mapList'], 'readwrite', (t) => {
+      const list = t.objectStore('mapList'), head = list.get(map.id);
+      t.objectStore('maps').put(map);
+      head.onsuccess = () => { list.put({ ...listEntry(map), vv: vvBump(head.result ? head.result.vv : {}, device) }); };
     }),
+    deleteMap: (id) => run(['maps', 'mapList', 'assets'], 'readwrite', (t) => {
+      const list = t.objectStore('mapList'), head = list.get(id);
+      t.objectStore('maps').delete(id);
+      t.objectStore('assets').delete(scopeRange(id));
+      head.onsuccess = () => { if (head.result && !head.result.deleted) list.put({ id, vv: vvBump(head.result.vv, device), deleted: true, updated: Date.now() }); };
+    }),
+    // Saves what sync brought from elsewhere. Each write is { id, expect, rec }: `expect` is the version sync
+    // read here before (null: no map), and `rec` is { vv, updated, map } or { vv, updated, deleted: true }.
+    // If any map's version isn't `expect` any more, nothing is written and it resolves with false.
+    async applySync(writes) {
+      let stale = false;
+      try {
+        await run(['maps', 'mapList', 'assets'], 'readwrite', (t) => {
+          const list = t.objectStore('mapList');
+          for (const { id, expect, rec } of writes) {
+            const head = list.get(id);
+            head.onsuccess = () => {
+              if (stale) return;
+              const was = head.result ? head.result.vv : null;
+              if (!(was && expect ? vvCompare(was, expect) === 0 : was === expect)) { stale = true; t.abort(); return; }
+              if (rec.deleted) {
+                t.objectStore('maps').delete(id);
+                t.objectStore('assets').delete(scopeRange(id));
+                list.put({ id, vv: rec.vv, deleted: true, updated: rec.updated });
+              } else {
+                t.objectStore('maps').put(rec.map);
+                list.put({ ...listEntry(rec.map), updated: rec.updated, vv: rec.vv });
+              }
+            };
+          }
+        });
+      } catch (e) { if (stale) return false; throw e; }
+      return true;
+    },
     async getAssets(scope) {
       const r = await run('assets', 'readonly', (t) => ({ keys: t.objectStore('assets').getAllKeys(scopeRange(scope)), values: t.objectStore('assets').getAll(scopeRange(scope)) }));
       return new Map(r.keys.map((k, i) => [k[1], new Uint8Array(r.values[i])]));
     },
     getAsset: (scope, sha) => run('assets', 'readonly', (t) => t.objectStore('assets').get([scope, sha])),
+    assetShas: async (scope) => new Set((await run('assets', 'readonly', (t) => t.objectStore('assets').getAllKeys(scopeRange(scope)))).map((k) => k[1])),
     putAssets: (scope, list) => run('assets', 'readwrite', (t) => {
       const st = t.objectStore('assets');
       for (const [sha, bytes] of list) st.put(bytes.byteOffset === 0 && bytes.buffer.byteLength === bytes.length ? bytes.buffer : bytes.slice().buffer, [scope, sha]);
@@ -901,12 +1039,14 @@ function makeStore(name) {
     getJoined: (id) => run('joined', 'readonly', (t) => t.objectStore('joined').get(id)),
     putJoined: (rec) => run('joined', 'readwrite', (t) => { t.objectStore('joined').put(rec); }),
     deleteJoined: (id) => run(['joined', 'assets'], 'readwrite', (t) => { t.objectStore('joined').delete(id); t.objectStore('assets').delete(scopeRange('j:' + id)); }),
+    getSetting: (key) => run('settings', 'readonly', (t) => t.objectStore('settings').get(key)),
+    putSetting: (key, value) => run('settings', 'readwrite', (t) => { t.objectStore('settings').put(value, key); }),
+    deleteSetting: (key) => run('settings', 'readwrite', (t) => { t.objectStore('settings').delete(key); }),
   };
 }
 // With #test, the whole page runs on a database and preferences of its own, so the self-test can work the
 // app without touching the user's maps.
 const STORE_NAME = location.hash === '#test' ? 'hexcrawl-map-selftest' : 'hexcrawl-map';
-const Store = makeStore(STORE_NAME);
 
 // localStorage holds a few small preferences; it can be missing or refuse writes, so every use is guarded.
 function pref(key, value) {
@@ -916,6 +1056,28 @@ function pref(key, value) {
   } catch { /* storage is off; the preference lasts until the page closes */ }
   return value;
 }
+// This browser's name in map versions, made once at random.
+function deviceId() {
+  const d = pref('device');
+  return d && /^[0-9a-f]{8}$/.test(d) ? d : pref('device', randomId(4));
+}
+const Store = makeStore(STORE_NAME, deviceId());
+
+// Holds the lock `name` until the returned function is called, or resolves with null when something else
+// holds it. An open map is locked, so two tabs can't edit it at once and save over each other, and sync
+// can't change it under the editor.
+function takeLock(name) {
+  if (!navigator.locks) return Promise.resolve(() => {});
+  return new Promise((resolve) => {
+    try {
+      navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(null); return undefined; }
+        return new Promise((release) => resolve(release));
+      }).catch(() => resolve(() => {}));
+    } catch { resolve(() => {}); } // no locks here (an opaque origin, say): go on without
+  });
+}
+const mapLock = (store, id) => store.name + ':' + id;
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -949,8 +1111,9 @@ const isSha = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 const isKey = (k) => /^-?\d{1,4},-?\d{1,4}$/.test(k);
 const str = (v, max) => (typeof v === 'string' && textFits(v, max) ? v : '');
 // Rebuilds a map from untrusted JSON, keeping only fields of the right type and size, so a hand-edited or
-// damaged file can't put something into the map that the rest of the page doesn't expect.
-function cleanMap(m) {
+// damaged file can't put something into the map that the rest of the page doesn't expect. An imported map
+// starts with sharing off; a synced one keeps it as it was.
+function cleanMap(m, keepSharing = false) {
   if (!m || typeof m !== 'object') throw new Error('this file holds no map');
   const orientation = m.orientation === 'flat' ? 'flat' : 'pointy';
   const side = (v) => (Number.isInteger(v) && v >= 1 && v <= LIMITS.side ? v : null);
@@ -984,7 +1147,7 @@ function cleanMap(m) {
     map.tilesets.push({ id: /^[0-9a-f]{1,32}$/.test(ts.id) ? ts.id : randomId(6), name: str(ts.name, LIMITS.name) || 'Tiles', hexWidth: Number.isFinite(ts.hexWidth) ? ts.hexWidth : 0, tiles });
   }
   const sh = m.share;
-  if (sh && typeof sh === 'object' && /^[0-9a-f]{32}$/.test(sh.secret) && /^[0-9a-f]{64}$/.test(sh.sk)) map.share = { secret: sh.secret, sk: sh.sk, on: false };
+  if (sh && typeof sh === 'object' && /^[0-9a-f]{32}$/.test(sh.secret) && /^[0-9a-f]{64}$/.test(sh.sk)) map.share = { secret: sh.secret, sk: sh.sk, on: keepSharing && sh.on === true };
   return map;
 }
 // Reads a map file. Resolves with the cleaned map and its assets, each checked against its hash.
@@ -1122,24 +1285,17 @@ async function scaleTile(img, hexWidth) {
   const blob = await new Promise((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('the browser couldn\'t make a PNG'))), 'image/png'));
   return new Uint8Array(await blob.arrayBuffer());
 }
-
-/* ===================== GOOGLE DRIVE BACKUP ===================== */
-// The GM can back their maps up to a folder in their own Google Drive. The page asks Google only for the
-// drive.file scope, so it sees the files it made there and nothing else. In the backup folder, each map is a
-// gzipped map file without its tiles, named after the map. The tiles go to a Tiles folder inside it, one PNG
-// per tile named by its hash, so a tile is sent once however many maps use it.
-// GOOGLE_CLIENT_ID is an OAuth client ID (type "Web application") whose authorized redirect URI is the page's
-// own address. This one is registered for porta-pages.pages.dev; a copy hosted anywhere else needs its own.
-// With no client ID, the page doesn't offer Drive backup.
-const GOOGLE_CLIENT_ID = '951003282512-pabbttkbm0d64n5qjndetcbkqspkgqhq.apps.googleusercontent.com';
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files', DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
-const BACKUP_FOLDER = 'Hexcrawl map backups';
-const DRIVE_MAX = 5 * 1024 * 1024; // the most one upload request may carry
-
-// Google sends the sign-in back to a web address, so a page opened as a file can't use Drive. Google allows
-// plain HTTP only for this computer, for testing.
-const driveAvailable = () => !!GOOGLE_CLIENT_ID && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname));
+/* ===================== SYNC ===================== */
+// Sync keeps the GM's maps the same in every place they connect: this browser, Google Drive, a folder on
+// disk, another device. Each place is a replica, with the same few calls:
+//   heads()               a Map from map id to { vv }: every map's version, deleted maps too
+//   get(id)               { vv, updated, map }, or { vv, updated, deleted: true }, or null
+//   put(id, rec, expect)  true, or false if the map there isn't at version `expect` (null: no map) any more
+//   hasTiles(id, shas)    the Set of those tiles it has for map `id`
+//   getTile(id, sha)      the tile's bytes, or null; putTile(id, sha, bytes)
+// Sync always runs between this browser and one other place, so changes from one place reach the others
+// through this browser. A replica throws an error with `skip` set for a problem with one map, such as a
+// damaged file; sync goes on with the other maps. Any other error stops it.
 
 // Runs fn on each item, at most n at a time, and stops taking items at the first error.
 async function parallel(list, n, fn) {
@@ -1152,8 +1308,221 @@ async function parallel(list, n, fn) {
   await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
 }
 
-// The few Drive calls the backup makes. `send` is fetch; `token` returns the access token, or null when the
-// GM must sign in again. An error has `auth` set when a new sign-in would fix it.
+const skipError = (why) => Object.assign(new Error(why), { skip: true });
+// A map as it travels and as places that keep files (Google Drive, a folder) keep it: the map file format,
+// without tiles, with the map's version and when it last changed. A deleted map's record holds no map.
+const recordData = (rec) => (rec.deleted
+  ? { format: 'hexcrawl-map', v: 1, vv: rec.vv, updated: rec.updated, deleted: true }
+  : { format: 'hexcrawl-map', v: 1, vv: rec.vv, updated: rec.updated, map: rec.map });
+const recordFile = (rec) => JSON.stringify(recordData(rec));
+function cleanVv(vv) {
+  if (!vv || typeof vv !== 'object' || Array.isArray(vv)) return null;
+  for (const [d, n] of Object.entries(vv)) if (!/^[0-9a-f]{8}$/.test(d) || !Number.isSafeInteger(n) || n < 1) return null;
+  return { ...vv };
+}
+// Reads a record back, checked as an imported map is, but with sharing as it was.
+function readRecord(text, id) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw skipError('the copy there is damaged'); }
+  return checkRecord(data, id);
+}
+function checkRecord(data, id) {
+  if (!data || data.format !== 'hexcrawl-map') throw skipError('the copy there is damaged');
+  if (data.v !== 1) throw skipError('a newer version of this page saved it, so open the newer page to sync it');
+  const vv = cleanVv(data.vv), updated = Number.isFinite(data.updated) ? data.updated : 0;
+  if (!vv) throw skipError('the copy there is damaged');
+  if (data.deleted === true) return { vv, updated, deleted: true };
+  let map;
+  try { map = cleanMap(data.map, true); } catch { throw skipError('the copy there is damaged'); }
+  if (map.id !== id) throw skipError('the copy there is damaged');
+  return { vv, updated, map };
+}
+
+// This browser's storage as a replica. A write to a map that's open in an editor resolves with 'open'.
+function localReplica(store) {
+  return {
+    device: store.device,
+    async heads() { return new Map((await store.heads()).map((e) => [e.id, { vv: e.vv, name: e.name }])); },
+    async get(id) {
+      const { head, map } = await store.getRecord(id);
+      if (!head || (!head.deleted && !map)) return null;
+      return head.deleted ? { vv: head.vv, updated: head.updated, deleted: true } : { vv: head.vv, updated: head.updated, map };
+    },
+    async hasTiles(id, shas) { const have = await store.assetShas(id); return new Set(shas.filter((s) => have.has(s))); },
+    async getTile(id, sha) { const b = await store.getAsset(id, sha); return b ? new Uint8Array(b) : null; },
+    putTile: (id, sha, bytes) => store.putAssets(id, [[sha, bytes]]),
+    put(id, rec, expect) { return this.putAll([{ id, rec, expect }]); },
+    // Several writes that happen together or not at all.
+    async putAll(writes) {
+      const held = [];
+      try {
+        for (const w of writes) {
+          const release = await takeLock(mapLock(store, w.id));
+          if (!release) return 'open';
+          held.push(release);
+        }
+        return await store.applySync(writes);
+      } finally { for (const release of held) release(); }
+    },
+  };
+}
+
+// Brings `local` (this browser) and `remote` to the same maps. Resolves with what it did: how many maps it
+// sent there and brought here, how many it kept twice, how many tiles it couldn't copy, the ids of maps it
+// left alone because they're open here, and the maps it skipped, with why.
+async function syncWith(remote, local) {
+  const report = { pushed: 0, pulled: 0, copies: 0, missing: 0, open: [], skipped: [] };
+  const [mine, theirs] = await Promise.all([local.heads(), remote.heads()]);
+  for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
+    const a = mine.get(id), b = theirs.get(id), order = !b ? 1 : !a ? -1 : vvCompare(a.vv, b.vv);
+    if (order === 0) continue;
+    let done;
+    try {
+      if (order > 0) { done = await copyMap(id, local, remote, b ? b.vv : null, report); if (done === true) report.pushed++; }
+      else if (order < 0) { done = await copyMap(id, remote, local, a ? a.vv : null, report); if (done === true) report.pulled++; }
+      else done = await keepBoth(id, local, remote, report);
+    } catch (e) {
+      if (!e.skip) throw e;
+      report.skipped.push({ id, name: a && a.name, why: errText(e) });
+    }
+    if (done === 'open') report.open.push(id);
+  }
+  return report;
+}
+
+// Copies a map from one replica to another, where it's at version `expect`.
+async function copyMap(id, from, to, expect, report) {
+  const rec = await from.get(id);
+  // The map changed since the heads were read; the next sync sorts it out.
+  if (!rec || (expect && !(vvCompare(rec.vv, expect) > 0))) return false;
+  if (!rec.deleted) report.missing += await copyTiles(rec.map, from, id, to, id);
+  return to.put(id, rec, expect);
+}
+// Copies the tiles that `to` lacks, each only if its bytes match its hash. Resolves with how many it couldn't.
+async function copyTiles(map, from, fromId, to, toId) {
+  const shas = [...assetsOfMap(map)], have = await to.hasTiles(toId, shas);
+  let missing = 0;
+  await parallel(shas.filter((s) => !have.has(s)), 4, async (sha) => {
+    const bytes = await from.getTile(fromId, sha);
+    if (bytes && toHex(await sha256(bytes)) === sha) await to.putTile(toId, sha, bytes); else missing++;
+  });
+  return missing;
+}
+
+const otherVersionName = (name) => {
+  const tail = ' (other version)';
+  return Array.from(name).slice(0, LIMITS.name - tail.length).join('') + tail;
+};
+// The map changed both here and there since they last matched. A change beats a deletion. Two changes are
+// both kept: this browser's version stays, and the other one becomes a separate map beside it, which then
+// goes there too. The kept version counts as a change on this device, so no other device can end up with
+// the same version and different content by settling the same clash its own way.
+async function keepBoth(id, local, remote, report) {
+  const [L, R] = await Promise.all([local.get(id), remote.get(id)]);
+  if (!L || !R || !Number.isNaN(vvCompare(L.vv, R.vv))) return false;
+  const vv = vvMerge(L.vv, R.vv);
+  if (L.deleted || R.deleted) {
+    const rec = L.deleted && R.deleted ? { ...L, vv, updated: Math.max(L.updated, R.updated) } : { ...(L.deleted ? R : L), vv };
+    if (L.deleted && !R.deleted) report.missing += await copyTiles(rec.map, remote, id, local, id);
+    if (R.deleted && !L.deleted) report.missing += await copyTiles(rec.map, local, id, remote, id);
+    const done = await local.put(id, rec, L.vv);
+    if (done !== true) return done;
+    if (L.deleted && !R.deleted) report.pulled++;
+    if (await remote.put(id, rec, R.vv)) report.pushed++;
+    return true;
+  }
+  const copy = { ...R.map, id: 'm' + randomId(8), name: otherVersionName(R.map.name), share: null };
+  report.missing += await copyTiles(R.map, remote, id, local, copy.id);
+  const main = { ...L, vv: vvBump(vv, local.device) };
+  const done = await local.putAll([
+    { id: copy.id, expect: null, rec: { vv: { [local.device]: 1 }, updated: Date.now(), map: copy } },
+    { id, expect: L.vv, rec: main },
+  ]);
+  if (done !== true) return done;
+  report.copies++;
+  if (await copyMap(id, local, remote, R.vv, report)) report.pushed++;
+  if (await copyMap(copy.id, local, remote, null, report)) report.pushed++;
+  return true;
+}
+
+/* ===================== A FOLDER ON DISK ===================== */
+// The GM can sync their maps with a folder on their computer, through the File System Access API, which
+// Chrome and Edge on a computer have. If the folder is in Dropbox, OneDrive, or the like, that syncs it on.
+// In the folder, maps/ holds each map as JSON named by the map's id, and tiles/ each tile as a PNG named by
+// its hash. Import can open the map files, without their tiles.
+async function writeFile(dir, name, bytes) {
+  const handle = await dir.getFileHandle(name, { create: true }), w = await handle.createWritable();
+  await w.write(bytes);
+  await w.close();
+  return handle;
+}
+// A map's version from its file, or none if the file is damaged, so that this browser's copy replaces it.
+function fileVv(text) {
+  try { return cleanVv(JSON.parse(text).vv) || {}; } catch { return {}; }
+}
+// The folder `dir` as a replica. Finding a map's version means reading its file whole, so `cache` keeps the
+// version of each file, by its size and time, from one sync to the next.
+function folderReplica(dir, cache) {
+  let mapsDir = null, tilesDir = null, tileNames = null;
+  const note = (name, file, vv) => cache.set(name, { key: file.size + ':' + file.lastModified, vv });
+  return {
+    async heads() {
+      mapsDir = await dir.getDirectoryHandle('maps', { create: true });
+      tilesDir = await dir.getDirectoryHandle('tiles', { create: true });
+      tileNames = null;
+      const out = new Map();
+      for await (const [name, handle] of mapsDir.entries()) {
+        const id = (/^(m[0-9a-f]{16})\.json$/.exec(name) || [])[1];
+        if (!id || handle.kind !== 'file') continue;
+        const file = await handle.getFile(), had = cache.get(name);
+        if (!had || had.key !== file.size + ':' + file.lastModified) note(name, file, fileVv(await file.text()));
+        out.set(id, { vv: cache.get(name).vv });
+      }
+      return out;
+    },
+    async get(id) {
+      let file;
+      try { file = await (await mapsDir.getFileHandle(id + '.json')).getFile(); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+      return readRecord(await file.text(), id);
+    },
+    async hasTiles(id, shas) {
+      if (!tileNames) {
+        tileNames = new Set();
+        for await (const name of tilesDir.keys()) tileNames.add(name);
+      }
+      return new Set(shas.filter((s) => tileNames.has(s + '.png')));
+    },
+    async getTile(id, sha) {
+      try { return new Uint8Array(await (await (await tilesDir.getFileHandle(sha + '.png')).getFile()).arrayBuffer()); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+    },
+    async putTile(id, sha, bytes) { await writeFile(tilesDir, sha + '.png', bytes); if (tileNames) tileNames.add(sha + '.png'); },
+    async put(id, rec) {
+      const handle = await writeFile(mapsDir, id + '.json', utf8.encode(recordFile(rec)));
+      note(id + '.json', await handle.getFile(), rec.vv);
+      return true;
+    },
+  };
+}
+/* ===================== GOOGLE DRIVE ===================== */
+// The GM can sync their maps with their own Google Drive. The page asks Google only for the drive.appdata
+// scope: a folder in the GM's Drive that only this page can see. The GM doesn't see the files in Drive's
+// lists, and the page can't see anything else there. Drive shows the folder's size, and lets the GM delete
+// it, under Settings, Manage apps.
+// GOOGLE_CLIENT_ID is an OAuth client ID (type "Web application") whose authorized redirect URI is the page's
+// own address. This one is registered for porta-pages.pages.dev; a copy hosted anywhere else needs its own.
+// The hidden folder belongs to the Google Cloud project that owns the client ID, so a new project starts with
+// an empty one. With no client ID, the page doesn't offer Drive.
+const GOOGLE_CLIENT_ID = '951003282512-pabbttkbm0d64n5qjndetcbkqspkgqhq.apps.googleusercontent.com';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files', DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const DRIVE_MAX = 5 * 1024 * 1024; // the most one upload request may carry
+
+// Google sends the sign-in back to a web address, so a page opened as a file can't use Drive. Google allows
+// plain HTTP only for this computer, for testing.
+const driveAvailable = () => !!GOOGLE_CLIENT_ID && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname));
+
+// The few Drive calls sync makes. `send` is fetch; `token` returns the access token, or null when the GM
+// must sign in again. An error has `auth` set when a new sign-in would fix it.
 function makeDrive(send, token) {
   async function call(url, opts = {}) {
     for (let tries = 0; ; tries++) {
@@ -1172,22 +1541,18 @@ function makeDrive(send, token) {
   }
   const json = async (url, opts) => (await call(url, opts)).json();
   return {
-    // Every file the query finds, oldest first, following Drive's pages.
-    async list(q) {
+    // Every file in the hidden folder, oldest first, following Drive's pages.
+    async list() {
       const files = [];
       let page = '';
       do {
-        const params = { q, fields: 'nextPageToken,files(id,name,appProperties)', orderBy: 'createdTime', pageSize: '1000' };
+        const params = { spaces: 'appDataFolder', fields: 'nextPageToken,files(id,name,appProperties)', orderBy: 'createdTime', pageSize: '1000' };
         const got = await json(DRIVE_FILES + '?' + new URLSearchParams(page ? { ...params, pageToken: page } : params));
         files.push(...got.files.map((f) => ({ ...f, appProperties: f.appProperties || {} })));
         page = got.nextPageToken;
       } while (page);
       return files;
     },
-    folder: (meta, parent) => json(DRIVE_FILES + '?fields=id', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...meta, mimeType: 'application/vnd.google-apps.folder', parents: [parent] }),
-    }),
     // Makes a file, or with `id` replaces one, in a single request: the metadata, then the bytes.
     upload(meta, bytes, id) {
       const b = 'hexcrawl-' + randomId(12);
@@ -1198,70 +1563,71 @@ function makeDrive(send, token) {
   };
 }
 
-// The backup folder: its id, its Tiles folder's id, the newest file of each map in it, and the ids of the
-// tiles by hash. The folders are found by a mark the page puts on them, so the GM may rename or move them.
-// With `make`, it makes the folders that are missing; without, it gives null when there's no backup folder.
-async function backupFolder(drive, make) {
-  let [root] = await drive.list("appProperties has { key='hexcrawl' and value='backups' } and trashed = false");
-  if (!root && !make) return null;
-  if (!root) root = await drive.folder({ name: BACKUP_FOLDER, appProperties: { hexcrawl: 'backups' }, description: 'Backups of the maps you made with Hexcrawl map. Each map file holds the key for the map\'s player link, so keep this folder private.' }, 'root');
-  const inRoot = await drive.list("'" + root.id + "' in parents and trashed = false");
-  let tiles = inRoot.find((f) => f.appProperties.hexcrawl === 'tiles');
-  if (!tiles && make) tiles = await drive.folder({ name: 'Tiles', appProperties: { hexcrawl: 'tiles' } }, root.id);
-  const maps = new Map(), shas = new Map();
-  for (const f of inRoot) {
-    const id = f.appProperties.map, had = id && maps.get(id);
-    if (id && !(had && +had.appProperties.updated >= +f.appProperties.updated)) maps.set(id, f);
+// Drive keeps at most 30 appProperties on a file, each at most 124 bytes with its key, so a map's version goes
+// into v0, v1, and on, as "device:count" pairs, several to a property. Every write sets all of them, the
+// ones it doesn't need to null, so none is left over from an earlier write.
+const VV_PROPS = 28;
+function vvProps(vv) {
+  const props = {}, pairs = Object.keys(vv).sort().map((d) => d + ':' + vv[d]);
+  let n = 0;
+  for (let i = 0; i < pairs.length; n++) {
+    let s = pairs[i++];
+    while (i < pairs.length && s.length + 1 + pairs[i].length <= 120) s += ',' + pairs[i++];
+    props['v' + n] = s;
   }
-  if (tiles) for (const f of await drive.list("'" + tiles.id + "' in parents and trashed = false")) if (isSha(f.appProperties.sha)) shas.set(f.appProperties.sha, f.id);
-  return { root: root.id, tiles: tiles && tiles.id, maps, shas };
+  if (n > VV_PROPS) throw skipError('it was changed on more devices than Google Drive can keep track of');
+  for (; n < VV_PROPS; n++) props['v' + n] = null;
+  return props;
 }
-
-// Backs up every map in this browser that changed since its last backup, and resolves with how many it sent.
-// A map whose backup is newer, from another device, is left alone. Tiles go first, so a map file in Drive
-// always has its tiles there.
-async function backupMaps(drive) {
-  const where = await backupFolder(drive, true), tooBig = [];
-  let sent = 0;
-  for (const entry of await Store.listMaps()) {
-    const file = where.maps.get(entry.id);
-    if (file && +file.appProperties.updated >= entry.updated) continue;
-    const map = await Store.getMap(entry.id);
-    if (!map) continue; // deleted in another tab since the list was read
-    const bytes = await gzip(utf8.encode(mapFile(map)));
-    if (bytes.length > DRIVE_MAX) { tooBig.push(map.name); continue; }
-    await parallel([...assetsOfMap(map)].filter((sha) => !where.shas.has(sha)), 4, async (sha) => {
-      const stored = await Store.getAsset(map.id, sha);
-      if (stored) where.shas.set(sha, (await drive.upload({ name: sha + '.png', mimeType: 'image/png', parents: [where.tiles], appProperties: { sha } }, new Uint8Array(stored))).id);
-    });
-    const meta = { name: map.name + '.json.gz', mimeType: 'application/gzip', appProperties: { map: map.id, updated: String(entry.updated) } };
-    // Drive refuses a new parent in a replacement, so only a new file names its folder.
-    await (file ? drive.upload(meta, bytes, file.id) : drive.upload({ ...meta, parents: [where.root] }, bytes));
-    sent++;
+function propsVv(props) {
+  const vv = {};
+  for (let n = 0; n < VV_PROPS; n++) {
+    for (const pair of (props['v' + n] || '').split(',')) {
+      const m = /^([0-9a-f]{8}):(\d{1,15})$/.exec(pair);
+      if (m) vv[m[1]] = +m[2];
+    }
   }
-  if (tooBig.length) throw new Error(tooBig.map((n) => '"' + n + '"').join(', ') + (tooBig.length === 1 ? ' is' : ' are') + ' too big to back up to Drive. Export to a file instead');
-  return sent;
+  return vv;
 }
+const withoutNulls = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
 
-// The maps in the backup folder, newest first: { id, name, map, updated }.
-async function listBackups(drive) {
-  const where = await backupFolder(drive, false);
-  if (!where) return [];
-  return [...where.maps.values()]
-    .map((f) => ({ id: f.id, name: f.name.replace(/\.json\.gz$/, ''), map: f.appProperties.map, updated: +f.appProperties.updated }))
-    .sort((a, b) => b.updated - a.updated);
-}
-
-// Reads a backup back: the map, the tiles that came back whole, and how many didn't.
-async function restoreBackup(drive, entry) {
-  const { map, assets } = await readMapFile(utf8d.decode(await inflate(await drive.download(entry.id), 'gzip', IMPORT.maxBytes)));
-  const where = await backupFolder(drive, false);
-  let missing = 0;
-  await parallel([...assetsOfMap(map)], 4, async (sha) => {
-    const id = where && where.shas.get(sha), bytes = id ? await drive.download(id) : null;
-    if (bytes && toHex(await sha256(bytes)) === sha) assets.set(sha, bytes); else missing++;
-  });
-  return { map, assets, missing };
+// Google Drive as a replica. Each map is a gzipped file marked with the map's id and version, so one listing
+// tells sync every map's version. Tiles are PNG files named by their hash, so each goes once, however many
+// maps use it. `max` is the largest map file it sends.
+function driveReplica(drive, max = DRIVE_MAX) {
+  let maps = new Map(), tiles = new Map();
+  return {
+    async heads() {
+      maps = new Map(); tiles = new Map();
+      for (const f of await drive.list()) {
+        const p = f.appProperties;
+        if (isSha(p.sha)) { if (!tiles.has(p.sha)) tiles.set(p.sha, f.id); }
+        // Two devices that send a new map at the same moment make two files for it. Sync uses the older one.
+        else if (/^m[0-9a-f]{16}$/.test(p.map) && !maps.has(p.map)) maps.set(p.map, f);
+      }
+      return new Map([...maps].map(([id, f]) => [id, { vv: propsVv(f.appProperties) }]));
+    },
+    async get(id) {
+      const f = maps.get(id);
+      if (!f) return null;
+      const bytes = await drive.download(f.id);
+      let text;
+      try { text = utf8d.decode(await inflate(bytes, 'gzip', IMPORT.maxBytes)); } catch { throw skipError('the copy there is damaged'); }
+      return readRecord(text, id);
+    },
+    async hasTiles(id, shas) { return new Set(shas.filter((s) => tiles.has(s))); },
+    async getTile(id, sha) { return tiles.has(sha) ? drive.download(tiles.get(sha)) : null; },
+    async putTile(id, sha, bytes) { tiles.set(sha, (await drive.upload({ name: sha + '.png', mimeType: 'image/png', parents: ['appDataFolder'], appProperties: { sha } }, bytes)).id); },
+    async put(id, rec) {
+      const bytes = await gzip(utf8.encode(recordFile(rec)));
+      if (bytes.length > max) throw skipError('it\'s too big for Google Drive, so export it to a file instead');
+      const meta = { name: id + '.json.gz', mimeType: 'application/gzip' }, props = { map: id, ...vvProps(rec.vv) }, f = maps.get(id);
+      // Drive refuses a new parent in a replacement, so only a new file names its folder.
+      const made = f ? await drive.upload({ ...meta, appProperties: props }, bytes, f.id) : await drive.upload({ ...meta, appProperties: withoutNulls(props), parents: ['appDataFolder'] }, bytes);
+      maps.set(id, { id: made.id, appProperties: withoutNulls(props) });
+      return true;
+    },
+  };
 }
 
 // Google's reply to a sign-in comes after the "#" of the page's address. `request` is what the page saved
@@ -2181,11 +2547,187 @@ class Guest {
   }
 }
 
+/* ===================== PAIRING THE GM'S DEVICES ===================== */
+// The GM can sync two of their own devices directly, while both have the page open. One shows a code, and
+// the GM types it on the other. The code is 8 characters of Crockford's base 32: 40 random bits. Both devices
+// make the same room from it, through PBKDF2 with many rounds, and meet there through the relays, as
+// players meet the GM. A relay sees the room's topic as soon as a device listens there, and could try codes
+// until one gives that topic, but each try costs as much work as the devices did: up to 2^40 tries. To stand
+// in for a device, it would have to find the code within the 10 minutes the code works, and before the other
+// device connects. Found later, the code would only show how the devices connected: the maps go over WebRTC,
+// whose keys never reach the relays. A code works for one connection.
+const PAIR_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', PAIR_ROUNDS = 600000, PAIR_MS = 10 * 60000;
+const makePairCode = () => Array.from(randomBytes(8), (b) => PAIR_ALPHABET[b & 31]).join('');
+const showPairCode = (code) => code.slice(0, 4) + '-' + code.slice(4);
+// The code the GM typed, or null. As Crockford intended, case, spaces and dashes don't matter, O reads as 0,
+// and I and L read as 1.
+function readPairCode(text) {
+  const s = String(text).toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+  return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(s) ? s : null;
+}
+async function pairRoom(code, rounds = PAIR_ROUNDS) {
+  const base = await crypto.subtle.importKey('raw', utf8.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: utf8.encode(APP_TAG + ' pairing'), iterations: rounds }, base, 256);
+  return makeRoom(toHex(new Uint8Array(bits)), '');
+}
+
+// Connects two of the GM's devices. The one that shows the code (`shows`) waits quietly, so that others who
+// read the relays don't see the room before the other device speaks. The one the code is typed on says hello
+// until the first answers with a WebRTC offer. An offer names its device, so a browser can't pair with
+// itself in another tab. hooks: open(dc, pc) once connected, failed(why).
+class Pairing {
+  constructor(room, shows, device, hooks) {
+    Object.assign(this, { room, shows, device, hooks, keys: makeKeys(), selfId: randomId(8), pc: null, dc: null, peer: null, signal: null, timers: [] });
+  }
+  start() {
+    this.signal = new Signal(this.room, this.keys, (p, ev) => this.onSignal(p, ev));
+    if (!this.shows) {
+      this.signal.onOpen = () => this.hello();
+      this.timers.push(setInterval(() => this.hello(), 3000));
+    }
+    this.signal.start();
+    this.timers.push(setTimeout(() => this.fail(this.shows ? 'The code ran out. Show a new one.' : 'No device answered. Check the code, and that the other device still shows it.'), this.shows ? PAIR_MS : 2 * 60000));
+  }
+  // Stops looking. An open connection is left to whoever took it.
+  stop() {
+    for (const t of this.timers) { clearInterval(t); clearTimeout(t); }
+    this.timers = [];
+    if (this.signal) this.signal.stop();
+    this.signal = null;
+  }
+  cancel() { this.stop(); this.closePc(); }
+  fail(why) { this.cancel(); this.hooks.failed(why); }
+  hello() { if (this.signal && !this.pc) this.signal.publish({ t: 'hello', from: this.selfId }).catch(() => {}); }
+  closePc() {
+    const pc = this.pc;
+    Object.assign(this, { pc: null, dc: null, peer: null });
+    try { if (pc) pc.close(); } catch { /* already closed */ }
+  }
+  onSignal(p, ev) {
+    if (this.shows && p.t === 'hello' && typeof p.from === 'string' && !this.pc) this.offer(p.from, ev.pubkey);
+    else if (this.shows && p.t === 'answer' && this.peer && p.from === this.peer.id && ev.pubkey === this.peer.pub && typeof p.sdp === 'string' && this.pc.signalingState === 'have-local-offer') {
+      this.pc.setRemoteDescription({ type: 'answer', sdp: p.sdp }).catch(() => this.closePc());
+    } else if (!this.shows && p.t === 'offer' && p.to === this.selfId && typeof p.sdp === 'string' && !this.pc) {
+      if (p.device === this.device) this.fail('That code is from this browser. Type it on your other device.');
+      else this.answer(p.sdp);
+    }
+  }
+  // A connection that doesn't open within 30 seconds is dropped, and the devices try again.
+  watch(pc, dc) {
+    Object.assign(this, { pc, dc });
+    pc.onconnectionstatechange = () => { if (this.pc === pc && pc.connectionState === 'failed') this.closePc(); };
+    const t = setTimeout(() => { if (this.pc === pc && dc.readyState !== 'open') this.closePc(); }, 30000);
+    dc.addEventListener('open', () => {
+      if (this.pc !== pc) return;
+      clearTimeout(t);
+      this.stop();
+      Object.assign(this, { pc: null, dc: null, peer: null });
+      this.hooks.open(dc, pc);
+    });
+  }
+  async offer(id, pub) {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
+    this.watch(pc, pc.createDataChannel('sync', { negotiated: true, id: 0 }));
+    this.peer = { id, pub };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc);
+      if (this.pc === pc) await this.signal.publish({ t: 'offer', to: id, device: this.device, sdp: pc.localDescription.sdp });
+    } catch { if (this.pc === pc) this.closePc(); }
+  }
+  async answer(sdp) {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
+    this.watch(pc, pc.createDataChannel('sync', { negotiated: true, id: 0 }));
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc);
+      if (this.pc === pc) await this.signal.publish({ t: 'answer', from: this.selfId, sdp: pc.localDescription.sdp });
+    } catch { if (this.pc === pc) this.closePc(); }
+  }
+}
+
+// Sync between paired devices. Over the data channel, each device offers its storage to the other as a
+// replica: a request carries a number, and its answer carries it back. Only the device the code was typed on
+// runs sync, so the two never settle the same clash twice. The other asks it to when its own maps change.
+// Either drops the link when the other goes quiet. hooks: sync() runs a sync at the other device's request,
+// stored(id, result) when the other device sent a map (result is true, false, or 'open'), lost().
+class PeerLink {
+  constructor(dc, pc, local, hooks) {
+    Object.assign(this, { dc, pc, local, hooks, pending: new Map(), next: 1, last: Date.now(), open: true });
+    this.wire = makeWire(dc, (m, body) => this.onMessage(m, body), IMPORT.maxBytes);
+    // Any part of a message counts as a sign of life: a large map takes a while to arrive whole.
+    dc.addEventListener('message', () => { this.last = Date.now(); });
+    dc.addEventListener('close', () => this.close());
+    this.timer = setInterval(() => this.beat(), HEARTBEAT_MS);
+  }
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    clearInterval(this.timer);
+    for (const p of this.pending.values()) p.reject(new Error('the other device disconnected'));
+    this.pending.clear();
+    try { if (this.pc) this.pc.close(); else this.dc.close(); } catch { /* already closed */ }
+    this.hooks.lost();
+  }
+  beat() { if (Date.now() - this.last > SILENT_MS) this.close(); else this.wire.send({ t: 'hb' }); }
+  call(op, args = {}, body = null) {
+    if (!this.open) return Promise.reject(new Error('the other device disconnected'));
+    const n = this.next++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(n, { resolve, reject });
+      this.wire.send({ ...args, t: 'q', n, op }, body);
+    });
+  }
+  async onMessage(m, body) {
+    if (m.t === 'a') {
+      const p = this.pending.get(m.n);
+      if (!p) return;
+      this.pending.delete(m.n);
+      if (typeof m.err === 'string') p.reject(Object.assign(new Error(m.err), { skip: m.skip === true })); else p.resolve({ ...m, body });
+    } else if (m.t === 'q') {
+      let head, out;
+      try { [head, out] = await this.serve(m, body); } catch (e) { head = { err: errText(e), skip: !!e.skip }; }
+      this.wire.send({ ...head, t: 'a', n: m.n }, out);
+    }
+  }
+  // Answers a request from the other device with [header, body].
+  async serve(m, body) {
+    const isId = /^m[0-9a-f]{16}$/.test(m.id);
+    if (m.op === 'sync') { await this.hooks.sync(); return [{}]; }
+    if (m.op === 'heads') return [{ heads: [...await this.local.heads()].map(([id, h]) => [id, h.vv]) }];
+    if (!isId) throw new Error('that isn\'t a map id');
+    if (m.op === 'get') { const rec = await this.local.get(m.id); return [{ rec: rec && recordData(rec) }]; }
+    if (m.op === 'has') return [{ shas: [...await this.local.hasTiles(m.id, Array.isArray(m.shas) ? m.shas.filter(isSha) : [])] }];
+    if (m.op === 'tile' && isSha(m.sha)) { const bytes = await this.local.getTile(m.id, m.sha); return bytes ? [{}, bytes] : [{ none: true }]; }
+    if (m.op === 'puttile' && isSha(m.sha) && body.length && toHex(await sha256(body)) === m.sha) { await this.local.putTile(m.id, m.sha, body.slice()); return [{}]; }
+    if (m.op === 'put') {
+      const rec = checkRecord(m.rec, m.id), expect = m.expect === null ? null : cleanVv(m.expect);
+      if (m.expect !== null && !expect) throw new Error('that isn\'t a version');
+      const res = await this.local.put(m.id, rec, expect);
+      this.hooks.stored(m.id, res);
+      return [{ res }];
+    }
+    throw new Error('that request makes no sense');
+  }
+  // The other device's storage, as a replica.
+  replica() {
+    return {
+      heads: async () => new Map((await this.call('heads')).heads.filter(([id, vv]) => /^m[0-9a-f]{16}$/.test(id) && cleanVv(vv)).map(([id, vv]) => [id, { vv }])),
+      get: async (id) => { const a = await this.call('get', { id }); return a.rec ? checkRecord(a.rec, id) : null; },
+      hasTiles: async (id, shas) => { const a = await this.call('has', { id, shas }); return new Set(shas.filter((s) => a.shas.includes(s))); },
+      getTile: async (id, sha) => { const a = await this.call('tile', { id, sha }); return a.none ? null : a.body.slice(); },
+      putTile: async (id, sha, bytes) => { await this.call('puttile', { id, sha }, bytes); },
+      put: async (id, rec, expect) => (await this.call('put', { id, rec: recordData(rec), expect })).res === true,
+    };
+  }
+}
+
 /* ===================== APP STATE ===================== */
 const S = {
   role: null, view: null, busy: Promise.resolve(),
   // The GM's session: the map, its undo history, the players' copy of it, and hosting.
-  map: null, hist: null, proj: null, host: null, release: null, saveTimer: 0, dirty: false,
+  map: null, hist: null, proj: null, host: null, release: null, saveTimer: 0, dirty: false, stale: false,
   tool: 'select', brush: 0, rot: 0, layer: null, hidden: new Set(), pick: null, preview: null, openFolders: new Set(),
   // A player's session.
   room: null, guest: null, pm: null, pmSeen: 0, you: '', wanted: new Set(), asked: new Map(), pmTimer: 0, wantTimer: 0, askTimer: 0,
@@ -2206,18 +2748,6 @@ const errText = (e) => (e && e.message) || String(e);
 function showScreen(name) {
   $('home').hidden = name !== 'home';
   $('mapscreen').hidden = name !== 'map';
-}
-// Holds a lock for the open map, so two tabs can't edit it at once and save over each other.
-function takeLock(name) {
-  if (!navigator.locks) return Promise.resolve(() => {});
-  return new Promise((resolve) => {
-    try {
-      navigator.locks.request(name, { ifAvailable: true }, (lock) => {
-        if (!lock) { resolve(null); return undefined; }
-        return new Promise((release) => resolve(release));
-      }).catch(() => resolve(() => {}));
-    } catch { resolve(() => {}); } // no locks here (an opaque origin, say): go on without
-  });
 }
 let myPlayerKey = '';
 function playerKey() {
@@ -2298,7 +2828,7 @@ async function closeSession() {
   if (S.release) { S.release(); S.release = null; }
   for (const b of S.bitmaps.values()) b.close();
   for (const u of S.urls.values()) URL.revokeObjectURL(u);
-  Object.assign(S, { role: null, map: null, hist: null, proj: null, preview: null, pick: null, pm: null, room: null, you: '', selected: null, scope: '' });
+  Object.assign(S, { role: null, map: null, hist: null, proj: null, preview: null, pick: null, pm: null, room: null, you: '', selected: null, scope: '', stale: false });
   S.assets = new Map(); S.bitmaps = new Map(); S.urls = new Map(); S.bad = new Set(); S.decoding = new Set(); S.wanted = new Set(); S.asked = new Map();
   S.openFolders = new Set(); S.hidden = new Set();
   Object.assign(S.view, { selected: null, stroke: null, hover: [], drag: null });
@@ -2306,6 +2836,7 @@ async function closeSession() {
   $('drawer').hidden = true;
   $('drawer').replaceChildren();
   $('stage-msg').hidden = true;
+  $('stale-btn').hidden = true;
   $('preview-box').checked = false;
   $('side').inert = false;
   $('side').style.opacity = '';
@@ -2348,15 +2879,15 @@ async function showHome() {
       route();
     } }, 'Forget'))));
   $('joined-empty').hidden = joined.length > 0;
-  renderDrive();
+  renderSync();
 }
-const deleteQuestion = (name) => 'Delete "' + name + '" and its tiles from this browser? This can\'t be undone. Players keep the copy they last saw.';
+const deleteQuestion = (name) => 'Delete "' + name + '" and its tiles from this browser' + (placesUsed().length ? ', and from every place it syncs with' : '') + '? This can\'t be undone. Players keep the copy they last saw.';
 async function deleteFromHome(id, name) {
   if (!confirm(deleteQuestion(name))) return;
   // A tab that has the map open would save it again.
-  const release = await takeLock('hexcrawl-map:' + id);
+  const release = await takeLock(mapLock(Store, id));
   if (!release) { toast('That map is open in another tab or window. Close it there first.'); return; }
-  try { await Store.deleteMap(id); } catch (e) { toast('Couldn\'t delete it: ' + errText(e)); }
+  try { await Store.deleteMap(id); localChanged(); } catch (e) { toast('Couldn\'t delete it: ' + errText(e)); }
   release();
   route();
 }
@@ -2387,6 +2918,7 @@ async function createMap() {
     }
     await Store.putMap(map);
   } catch (e) { toast('Couldn\'t save the new map: ' + errText(e)); return; }
+  localChanged();
   location.hash = '#map=' + map.id;
 }
 async function importMapFile(file) {
@@ -2403,7 +2935,7 @@ async function addMap(map, assets) {
     if (existing) {
       if (confirm('This browser already has "' + existing.name + '". Replace it with this copy?')) {
         // A tab that has the map open would save over the copy.
-        release = await takeLock('hexcrawl-map:' + map.id);
+        release = await takeLock(mapLock(Store, map.id));
         if (!release) { alert('That map is open in another tab or window. Close it there first.'); return; }
         await Store.deleteMap(map.id);
       } else {
@@ -2415,81 +2947,147 @@ async function addMap(map, assets) {
     await Store.putAssets(map.id, [...assets]);
     await Store.putMap(map);
   } catch (e) { alert('Couldn\'t save the map: ' + errText(e)); return; } finally { if (release) release(); }
+  localChanged();
   location.hash = '#map=' + map.id;
 }
 
-/* ===================== GOOGLE DRIVE BACKUP (the GM's side) ===================== */
-// A backup runs a minute after a map is saved, at once if the page is hidden with one waiting, and when the
-// page opens. Whether backup is on and Google's sign-in (an access token) are kept in localStorage, so every
-// tab shares them, and a tab hears through the `storage` event when another one signs in.
-const Backup = { send: (url, opts) => fetch(url, opts), timer: 0, at: 0, running: false, error: '', done: 0 };
-const BACKUP_DELAY = 60000, BACKUP_RETRY = 3 * 60000;
+/* ===================== BACKUP AND SYNC (the GM's side) ===================== */
+// The GM can connect Google Drive, a folder on disk, and another device, in any mix. Sync keeps each of
+// these places the same as this browser: `delay` after a change here, every `poll` to pick up changes made
+// there, and a few minutes after an error. A change from one place reaches the others through this browser.
+// Tabs tell each other about changes over a BroadcastChannel.
+const SYNC_RETRY = 3 * 60000;
+const syncPlace = (delay, poll) => ({ delay, poll, timer: 0, at: 0, running: null, queued: null, error: '', done: 0, skipped: [], missing: 0 });
+const Sync = {
+  drive: { ...syncPlace(20000, 5 * 60000), send: (url, opts) => fetch(url, opts) },
+  folder: { ...syncPlace(5000, 60000), dir: null, permission: '', cache: new Map() },
+  peer: { ...syncPlace(500, 0), pairing: null, link: null, leads: false },
+};
+const PLACE_NAME = { drive: 'in Google Drive', folder: 'in the folder', peer: 'on your other device' };
+const syncChannel = new BroadcastChannel(STORE_NAME + ':sync');
 
+// Forgets what a place did last, as it's connected or disconnected.
+function resetPlace(p) {
+  clearTimeout(p.timer);
+  Object.assign(p, { timer: 0, error: '', done: 0, skipped: [], missing: 0 });
+}
 // The access token, while Google's sign-in is good for at least another minute.
 function driveToken() {
   let t = null;
   try { t = JSON.parse(pref('google-token')); } catch { /* no token, or a damaged one */ }
   return t && typeof t.accessToken === 'string' && t.expiresAt - Date.now() > 60000 ? t.accessToken : null;
 }
-function driveStatus() {
-  if (pref('drive') !== 'on') return 'off';
-  if (!driveToken()) return 'paused';
-  return Backup.running ? 'busy' : Backup.error ? 'error' : 'idle';
+// A place is off; paused until the GM acts; pairing (another device); or connected, and busy, idle or failed.
+function syncStatus(key) {
+  const p = Sync[key];
+  if (key === 'drive' && pref('drive') !== 'on') return 'off';
+  if (key === 'drive' && !driveToken()) return 'paused';
+  if (key === 'folder' && !p.dir) return 'off';
+  if (key === 'folder' && p.permission !== 'granted') return 'paused';
+  if (key === 'peer' && p.pairing) return 'pairing';
+  if (key === 'peer' && !p.link) return 'off';
+  return p.running ? 'busy' : p.error ? 'error' : 'idle';
 }
-const userDrive = () => makeDrive(Backup.send, driveToken);
+const connectedTo = (key) => ['busy', 'idle', 'error'].includes(syncStatus(key));
+const placesUsed = () => Object.keys(Sync).filter((k) => !['off', 'pairing'].includes(syncStatus(k)));
 
-// Runs a backup in `ms`, unless one is due sooner.
-function backupSoon(ms = BACKUP_DELAY) {
-  if (driveStatus() === 'off' || (Backup.timer && Backup.at <= Date.now() + ms)) return;
-  clearTimeout(Backup.timer);
-  Backup.at = Date.now() + ms;
-  Backup.timer = setTimeout(backupNow, ms);
+// Syncs with a place in `ms`, unless it's due sooner.
+function syncSoon(key, ms = Sync[key].delay) {
+  const p = Sync[key];
+  if (!connectedTo(key) || (p.timer && p.at <= Date.now() + ms)) return;
+  clearTimeout(p.timer);
+  p.at = Date.now() + ms;
+  p.timer = setTimeout(() => syncNow(key), ms);
 }
-async function backupNow() {
-  clearTimeout(Backup.timer);
-  Backup.timer = 0;
-  const status = driveStatus();
-  if (status === 'busy') { backupSoon(); return; }
-  if (status === 'off' || status === 'paused') { renderDrive(); return; }
-  Backup.running = true;
-  renderDrive();
-  // One tab backs up at a time, so two can't each make a backup folder.
-  const release = await takeLock(STORE_NAME + ':drive');
+// Syncs with a place now, and resolves when it's done. Called while a sync runs, it runs one more after it.
+function syncNow(key) {
+  const p = Sync[key];
+  clearTimeout(p.timer);
+  p.timer = 0;
+  if (p.running) return p.queued || (p.queued = p.running.then(() => { p.queued = null; return syncNow(key); }));
+  if (!connectedTo(key)) { renderSync(); return Promise.resolve(); }
+  p.running = runSync(key).finally(() => { p.running = null; renderSync(); });
+  renderSync();
+  return p.running;
+}
+async function runSync(key) {
+  const p = Sync[key];
+  let release = null;
   try {
-    if (!release) { backupSoon(); return; }
-    await backupMaps(userDrive());
-    Object.assign(Backup, { error: '', done: Date.now() });
+    // The other device runs sync for both.
+    if (key === 'peer' && !p.leads) {
+      await p.link.call('sync');
+      Object.assign(p, { error: '', done: Date.now() });
+      return;
+    }
+    if (key !== 'peer') {
+      // One tab syncs with a place at a time, so two can't each add the same new map there.
+      release = await takeLock(STORE_NAME + ':sync:' + key);
+      if (!release) { syncSoon(key); return; }
+    }
+    const r = await syncWith(placeReplica(key), localReplica(Store));
+    Object.assign(p, { error: '', done: Date.now(), skipped: r.skipped, missing: r.missing });
+    if (r.pulled || r.copies) localChanged(key);
+    if (r.copies) toast(plural(r.copies, 'map') + ' changed both here and ' + PLACE_NAME[key] + ', so both versions are kept. Look for "(other version)".', 10000);
+    if (r.open.length) noteOpen(r.open);
+    if (p.poll) syncSoon(key, p.poll);
   } catch (e) {
-    if (e.auth) pref('google-token', null);
-    else { Backup.error = errText(e); backupSoon(BACKUP_RETRY); }
+    if (key === 'drive' && e.auth) pref('google-token', null);
+    else if (key === 'folder' && e.name === 'NotAllowedError') p.permission = 'prompt';
+    // A device that went away says so through its link.
+    else if (key !== 'peer' || p.link) {
+      p.error = key === 'folder' && e.name === 'NotFoundError' ? 'the folder isn\'t where it was' : errText(e);
+      syncSoon(key, SYNC_RETRY);
+    }
   } finally {
-    Backup.running = false;
     if (release) release();
-    renderDrive();
   }
 }
-function renderDrive() {
-  const status = driveStatus(), folder = 'the "' + BACKUP_FOLDER + '" folder in your Google Drive';
-  const text = {
-    off: 'Back up your maps to ' + folder + '. Each map is backed up a minute after it changes. Google lets this page stay signed in for about an hour at a time, so after that, backups pause until you press Reconnect.',
-    busy: 'Backing up to ' + folder + '…',
-    idle: Backup.done ? 'Backed up to ' + folder + '. Last backup: ' + when(Backup.done) + '.' : 'Backups to ' + folder + ' are on.',
-    paused: 'Backups to Google Drive are paused, because Google lets this page stay signed in for about an hour at a time. Press Reconnect to go on.',
-    error: 'Couldn\'t back up to Google Drive: ' + Backup.error + '. The page tries again in a few minutes.',
-  }[status];
-  $('drive-box').hidden = !driveAvailable();
-  $('drive-text').textContent = text;
-  $('drive-connect').hidden = status !== 'off';
-  $('drive-reconnect').hidden = status !== 'paused';
-  $('drive-restore').hidden = status === 'off' || status === 'paused';
-  $('drive-stop').hidden = status === 'off';
-  const bar = $('drive-status');
-  bar.hidden = !driveAvailable() || status === 'off';
-  bar.textContent = { busy: 'Backing up…', idle: Backup.done ? 'Backed up' : 'Backup on', paused: 'Reconnect Drive', error: 'Backup failed' }[status] || '';
-  bar.title = text;
-  // It looks like a button only when the GM needs to press it.
-  bar.classList.toggle('ghost', status === 'idle' || status === 'busy');
+function placeReplica(key) {
+  if (key === 'drive') return driveReplica(makeDrive(Sync.drive.send, driveToken));
+  if (key === 'folder') return folderReplica(Sync.folder.dir, Sync.folder.cache);
+  return Sync.peer.link.replica();
 }
+
+// The maps in this browser changed: the GM changed them, or sync with `from` brought changes. Every other
+// place gets them, and so do the other tabs, unless `tell` is false.
+function localChanged(from = null, tell = true) {
+  for (const key of Object.keys(Sync)) if (key !== from) syncSoon(key);
+  if (tell) syncChannel.postMessage({ t: 'changed' });
+  refreshHome();
+}
+// Shows the home page again, with what sync brought, if the GM is on it. A burst of changes shows once.
+let homeTimer = 0;
+function refreshHome() {
+  clearTimeout(homeTimer);
+  homeTimer = setTimeout(() => {
+    S.busy = S.busy.then(() => { if (!S.role && !$('home').hidden) return showHome(); }).catch(() => {});
+  }, 100);
+}
+// Sync leaves alone a map that's open in an editor. If it's open here, the GM is told to reload it.
+function noteOpen(ids, tell = true) {
+  if (S.role === 'gm' && S.map && ids.includes(S.map.id) && !S.stale) {
+    S.stale = true;
+    $('stale-btn').hidden = false;
+    toast('This map changed in another place it syncs with. Press "Reload map" to get the changes.', 8000);
+  }
+  if (tell) syncChannel.postMessage({ t: 'open', ids });
+}
+// Closes the map, syncs with every place, and opens the map again. A place that doesn't answer holds it up
+// for 20 seconds at most.
+function reloadMap() {
+  const id = S.map.id;
+  S.busy = S.busy.then(async () => {
+    await closeSession();
+    $('stage-msg').textContent = 'Getting the changes…';
+    $('stage-msg').hidden = false;
+    await Promise.race([Promise.all(Object.keys(Sync).map((k) => syncNow(k))), new Promise((resolve) => setTimeout(resolve, 20000))]);
+    $('stage-msg').hidden = true;
+    await openGm(id);
+  }).catch((e) => { toast('Something went wrong: ' + errText(e)); });
+  return S.busy;
+}
+
 // Sends the GM to Google to sign in, in a popup, so the map stays open here. Google sends the popup back to
 // this page with a token, which takeGoogleReply saves for this tab to pick up.
 function connectDrive() {
@@ -2514,7 +3112,7 @@ function takeGoogleReply() {
   const got = parseGoogleReply(location.hash, request, Date.now()), popup = !!(request && request.popup);
   history.replaceState(null, '', location.pathname + location.search + ((!popup && request && request.back) || ''));
   const say = (text) => { if (popup) S.homeMessage = text; else toast(text, 8000); };
-  if (got.error) { say('Google Drive backup isn\'t on: ' + got.error + '.'); return; }
+  if (got.error) { say('Google Drive sync isn\'t on: ' + got.error + '.'); return; }
   pref('google-token', JSON.stringify(got.token));
   pref('drive', 'on');
   say(popup ? 'You\'re signed in to Google Drive. You can close this window.' : 'You\'re signed in to Google Drive.');
@@ -2523,49 +3121,168 @@ function takeGoogleReply() {
 function stopDrive() {
   pref('drive', null);
   pref('google-token', null);
-  clearTimeout(Backup.timer);
-  Object.assign(Backup, { timer: 0, error: '', done: 0 });
-  renderDrive();
-}
-async function openRestore() {
-  const text = $('drive-dlg-text');
-  $('drive-list').replaceChildren();
-  text.textContent = 'Looking in your Google Drive…';
-  $('drive-dlg').showModal();
-  let backups;
-  try { backups = await listBackups(userDrive()); } catch (e) {
-    if (e.auth) { pref('google-token', null); renderDrive(); }
-    text.textContent = e.auth ? 'Google needs you to sign in again. Close this, and press Reconnect.' : 'Couldn\'t look in Google Drive: ' + errText(e) + '.';
-    return;
-  }
-  text.textContent = backups.length ? 'Pick a map to bring back into this browser, with its tiles.' : 'There are no map backups in your Google Drive yet.';
-  $('drive-list').replaceChildren(...backups.map((b) => h('li', null,
-    h('div', { class: 'open' }, h('b', null, b.name), h('span', null, 'backed up ' + when(b.updated))),
-    h('button', { type: 'button', class: 'small-btn', onclick: (e) => restoreFromDrive(b, e.currentTarget) }, 'Restore'))));
-}
-async function restoreFromDrive(entry, button) {
-  button.disabled = true;
-  button.textContent = 'Restoring…';
-  let got;
-  try { got = await restoreBackup(userDrive(), entry); } catch (e) {
-    button.disabled = false;
-    button.textContent = 'Restore';
-    if (e.auth) { pref('google-token', null); renderDrive(); }
-    toast(e.auth ? 'Google needs you to sign in again. Press Reconnect, then try again.' : 'Couldn\'t restore it: ' + errText(e) + '.', 8000);
-    return;
-  }
-  $('drive-dlg').close();
-  if (got.missing) alert(plural(got.missing, 'tile') + ' of this map couldn\'t be restored: Drive doesn\'t have them, or they\'re damaged.');
-  await addMap(got.map, got.assets);
+  resetPlace(Sync.drive);
+  renderSync();
 }
 
+// Chrome and Edge on a computer can sync with a folder.
+const folderAvailable = () => typeof window.showDirectoryPicker === 'function';
+// Syncs with the folder `dir` from now on, or with none. `permission` is whether the browser lets the page use it.
+function useFolder(dir, permission = '') {
+  resetPlace(Sync.folder);
+  Object.assign(Sync.folder, { dir, permission, cache: new Map() });
+  renderSync();
+}
+// This browser keeps the folder the GM chose. After a reload, the browser asks the GM before the page may use
+// it again, unless the GM told it to allow it always.
+async function loadFolder() {
+  if (!folderAvailable()) return;
+  let dir = null, permission = '';
+  try {
+    dir = (await Store.getSetting('folder')) || null;
+    if (dir) permission = await dir.queryPermission({ mode: 'readwrite' });
+  } catch { /* no storage, so no folder */ }
+  useFolder(dir, permission);
+  syncSoon('folder', 3000);
+}
+async function chooseFolder() {
+  let dir;
+  try { dir = await window.showDirectoryPicker({ id: 'hexcrawl-map', mode: 'readwrite' }); } catch (e) {
+    if (e.name !== 'AbortError') toast('Couldn\'t use that folder: ' + errText(e));
+    return;
+  }
+  await Store.putSetting('folder', dir).catch(() => {});
+  useFolder(dir, 'granted');
+  syncChannel.postMessage({ t: 'folder' });
+  syncNow('folder');
+}
+// The browser asks the GM, so this runs only from a click.
+async function allowFolder() {
+  const p = Sync.folder;
+  p.permission = await p.dir.requestPermission({ mode: 'readwrite' }).catch(() => 'denied');
+  syncChannel.postMessage({ t: 'folder' });
+  return syncNow('folder');
+}
+async function forgetFolder() {
+  useFolder(null);
+  await Store.deleteSetting('folder').catch(() => {});
+  syncChannel.postMessage({ t: 'folder' });
+}
+
+// Pairs this device with another by a code that `shows` here, or that the GM typed here. Making the room from
+// the code takes a moment, on purpose (see pairRoom).
+async function startPairing(code, shows) {
+  stopPeer();
+  const p = Sync.peer, waiting = { code, shows, cancel() {} };
+  p.pairing = waiting;
+  renderSync();
+  const room = await pairRoom(code);
+  if (p.pairing !== waiting) return;
+  const pairing = new Pairing(room, shows, Store.device, {
+    open: (dc, pc) => { if (p.pairing === pairing) connected(dc, pc, !shows); },
+    failed: (why) => { if (p.pairing === pairing) { Object.assign(p, { pairing: null, error: why }); renderSync(); } },
+  });
+  p.pairing = Object.assign(pairing, { code });
+  pairing.start();
+}
+async function enterCode(text) {
+  const code = readPairCode(text);
+  if (code) { await startPairing(code, false); return; }
+  Sync.peer.error = 'That code isn\'t right: a code has 8 letters and digits, like K7Q2-MX4D.';
+  renderSync();
+}
+// The device the code was typed on `leads`: it runs sync for both. Both sync at once, so the other one asks
+// the leader for a sync, and learns when it's done.
+function connected(dc, pc, leads) {
+  const p = Sync.peer;
+  const link = new PeerLink(dc, pc, localReplica(Store), {
+    sync: () => (leads ? syncNow('peer') : null),
+    stored: (id, res) => { if (res === true) localChanged('peer'); else if (res === 'open') noteOpen([id]); },
+    lost: () => { if (p.link === link) { Object.assign(p, { link: null, error: 'Your other device disconnected.' }); renderSync(); } },
+  });
+  resetPlace(p);
+  Object.assign(p, { pairing: null, link, leads });
+  syncNow('peer');
+}
+function stopPeer() {
+  const p = Sync.peer;
+  if (p.pairing) p.pairing.cancel();
+  if (p.link) p.link.close();
+  resetPlace(p);
+  Object.assign(p, { pairing: null, link: null });
+  renderSync();
+}
+
+const SYNC_INTRO = 'Keep your maps in more places than this browser: your Google Drive, a folder on this computer, or your other device. Each gets every change.';
+// What a connected place did last.
+function placeText(key, status) {
+  const p = Sync[key];
+  if (status === 'busy') return 'Syncing…';
+  if (status === 'error') return 'Couldn\'t sync: ' + p.error + '. The page tries again in a few minutes.';
+  let text = p.done ? 'Last synced at ' + when(p.done) + '.' : 'Connected.';
+  const s = p.skipped[0];
+  if (s) text += ' Left out "' + (s.name || 'a map from there') + '"' + (p.skipped.length > 1 ? ' and ' + plural(p.skipped.length - 1, 'other map') : '') + ': ' + s.why + '.';
+  if (p.missing) text += ' ' + plural(p.missing, 'tile') + ' couldn\'t be copied, because ' + (p.missing === 1 ? 'it was' : 'they were') + ' missing or damaged.';
+  return text;
+}
+function driveText(status) {
+  if (status === 'off') return driveAvailable() ? 'Sync your maps with a hidden folder in your Google Drive that only this page can see. Google lets the page stay signed in for about an hour at a time, and then sync pauses until you press Reconnect.' : 'Google Drive works only at this page\'s web address, ' + HOSTED_URL + '.';
+  if (status === 'paused') return 'Paused, because Google lets the page stay signed in for about an hour at a time. Press Reconnect to go on.';
+  return placeText('drive', status);
+}
+function folderText(status) {
+  const f = Sync.folder;
+  if (status === 'off') return folderAvailable() ? 'Sync your maps with a folder on this computer, as a file for each map. If the folder is in Dropbox, OneDrive or the like, that syncs it on.' : 'This browser can\'t sync with a folder. Chrome and Edge on a computer can.';
+  if (status === 'paused') return 'Paused, because the browser needs your OK to use the folder "' + f.dir.name + '" again. Press Allow.';
+  return 'The folder "' + f.dir.name + '". ' + placeText('folder', status);
+}
+function peerText(status) {
+  const p = Sync.peer;
+  if (status === 'off') return (p.error ? p.error + ' ' : '') + 'Sync with your phone, tablet or other computer while this page is open on both. Show a code here and type it there, or the other way round.';
+  if (status === 'pairing') return p.pairing.shows ? 'On your other device, open this page, press "Backup and sync", and type this code. It works once, for 10 minutes.' : 'Looking for your other device…';
+  return 'Connected to your other device. ' + placeText('peer', status);
+}
+function renderSync() {
+  const st = Object.fromEntries(Object.keys(Sync).map((k) => [k, syncStatus(k)])), p = Sync.peer;
+  $('drive-text').textContent = driveText(st.drive);
+  $('drive-connect').hidden = st.drive !== 'off' || !driveAvailable();
+  $('drive-reconnect').hidden = st.drive !== 'paused';
+  $('drive-off').hidden = st.drive === 'off';
+  $('folder-text').textContent = folderText(st.folder);
+  $('folder-pick').hidden = st.folder !== 'off' || !folderAvailable();
+  $('folder-allow').hidden = st.folder !== 'paused';
+  $('folder-off').hidden = st.folder === 'off';
+  $('peer-text').textContent = peerText(st.peer);
+  $('peer-code').hidden = !(st.peer === 'pairing' && p.pairing.shows);
+  $('peer-code').textContent = st.peer === 'pairing' ? showPairCode(p.pairing.code) : '';
+  $('peer-start').hidden = st.peer !== 'off';
+  $('peer-stop').hidden = st.peer === 'off';
+  $('peer-stop').textContent = st.peer === 'pairing' ? 'Cancel' : 'Disconnect';
+  $('sync-now').hidden = !Object.keys(Sync).some(connectedTo);
+  // The home page says how each place is doing; the map's bar sums them up in a word or two.
+  const used = placesUsed(), any = (s) => used.some((k) => st[k] === s);
+  const label = { drive: 'Google Drive', folder: 'Folder', peer: 'Other device' };
+  const short = (k) => ({
+    busy: 'syncing now', paused: 'paused until you press ' + (k === 'drive' ? 'Reconnect' : 'Allow') + ' in "Backup and sync"', error: 'couldn\'t sync, and tries again in a few minutes',
+    idle: Sync[k].done ? 'last synced at ' + when(Sync[k].done) : 'connected',
+  })[st[k]];
+  const lines = used.map((k) => label[k] + ': ' + short(k) + '.');
+  $('sync-summary').textContent = lines.length ? lines.join(' ') : SYNC_INTRO;
+  const bar = $('sync-status');
+  bar.hidden = !used.length;
+  bar.textContent = any('paused') ? 'Sync paused' : any('error') ? 'Sync failed' : any('busy') ? 'Syncing…' : used.every((k) => Sync[k].done) ? 'Synced' : 'Sync on';
+  bar.title = lines.join(' ');
+  // It looks like a button only when the GM needs to press it.
+  bar.classList.toggle('ghost', !any('paused') && !any('error'));
+}
 /* ===================== THE GM'S SESSION ===================== */
 async function openGm(id) {
-  let map;
-  try { map = await Store.getMap(id); } catch (e) { goHome('Couldn\'t open the map: ' + errText(e) + '.'); return; }
-  if (!map) { goHome('That map isn\'t in this browser.'); return; }
-  const release = await takeLock('hexcrawl-map:' + id);
+  // The lock comes first, so sync can't change the map between reading it and opening it.
+  const release = await takeLock(mapLock(Store, id));
   if (!release) { goHome('That map is open in another tab or window. Close it there first.'); return; }
+  let map;
+  try { map = await Store.getMap(id); } catch (e) { release(); goHome('Couldn\'t open the map: ' + errText(e) + '.'); return; }
+  if (!map) { release(); goHome('That map isn\'t in this browser.'); return; }
   S.release = release;
   try { S.assets = await Store.getAssets(id); } catch { S.assets = new Map(); }
   // Drops the tiles that nothing uses any more: their tileset was removed, and no undo can bring them back now.
@@ -2627,7 +3344,8 @@ async function flushSave() {
   clearTimeout(S.saveTimer);
   if (!S.dirty || !S.map) return;
   S.dirty = false;
-  try { await Store.putMap(S.map); backupSoon(); } catch (e) { S.dirty = true; toast('Couldn\'t save the map: ' + errText(e) + '. Export it to keep your work.', 8000); }
+  try { await Store.putMap(S.map); } catch (e) { S.dirty = true; toast('Couldn\'t save the map: ' + errText(e) + '. Export it to keep your work.', 8000); return; }
+  localChanged();
 }
 
 function setTool(tool) { S.tool = tool; S.view.hover = []; renderTools(); S.view.request(); }
@@ -3321,17 +4039,28 @@ function boot() {
     $('storage-status').textContent = ok ? 'Done: the browser won\'t delete your maps to free up space. Exporting a copy is still a good idea.' : 'The browser said no for now. Browsers decide by how much a site is used, so ask again later, and export your maps to be safe.';
     $('persist-btn').hidden = ok;
   };
+  $('sync-open').onclick = () => $('sync-dlg').showModal();
+  $('sync-status').onclick = () => $('sync-dlg').showModal();
+  $('sync-close').onclick = () => $('sync-dlg').close();
+  $('sync-now').onclick = () => { for (const k of Object.keys(Sync)) syncNow(k); };
   $('drive-connect').onclick = connectDrive;
   $('drive-reconnect').onclick = connectDrive;
-  $('drive-restore').onclick = openRestore;
-  $('drive-stop').onclick = () => { if (confirm('Stop backing up to Google Drive? This browser forgets the Google sign-in. Your backups stay in Drive.')) stopDrive(); };
-  $('drive-close').onclick = () => $('drive-dlg').close();
-  $('drive-status').onclick = () => {
-    const status = driveStatus();
-    if (status === 'paused') connectDrive(); else if (status === 'error') backupNow(); else toast($('drive-status').title, 6000);
+  $('drive-off').onclick = () => { if (confirm('Stop syncing with Google Drive? This browser forgets the Google sign-in. Your maps stay in Drive.')) stopDrive(); };
+  $('folder-pick').onclick = chooseFolder;
+  $('folder-allow').onclick = allowFolder;
+  $('folder-off').onclick = () => { if (confirm('Stop syncing with the folder? Your maps stay in it.')) forgetFolder(); };
+  $('peer-show').onclick = () => startPairing(makePairCode(), true);
+  $('peer-form').addEventListener('submit', (e) => { e.preventDefault(); enterCode($('peer-input').value); });
+  $('peer-stop').onclick = stopPeer;
+  $('stale-btn').onclick = reloadMap;
+  syncChannel.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.t === 'changed') localChanged(null, false);
+    else if (m.t === 'open' && Array.isArray(m.ids)) noteOpen(m.ids, false);
+    else if (m.t === 'folder') loadFolder();
   };
   window.addEventListener('storage', (e) => {
-    if (e.key === STORE_NAME + ':drive' || e.key === STORE_NAME + ':google-token') { renderDrive(); backupNow(); }
+    if (e.key === STORE_NAME + ':drive' || e.key === STORE_NAME + ':google-token') { renderSync(); syncSoon('drive', 0); }
   });
   $('back-btn').onclick = () => goHome();
   $('map-name').addEventListener('change', (e) => { const v = e.target.value.trim(); if (v) edit({ t: 'meta', name: v.slice(0, LIMITS.name) }); else e.target.value = S.map.name; });
@@ -3377,6 +4106,7 @@ function boot() {
     clearTimeout(S.saveTimer);
     S.dirty = false;
     try { await Store.deleteMap(S.map.id); } catch (e) { toast('Couldn\'t delete it: ' + errText(e)); return; }
+    localChanged();
     S.map = null; // so leaving doesn't save it again
     goHome();
   };
@@ -3404,16 +4134,18 @@ function boot() {
   $('coords-box').onchange = (e) => { S.view.coords = e.target.checked; pref('coords', e.target.checked ? '1' : '0'); S.view.request(); };
   document.addEventListener('keydown', onKey);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden') return;
+    if (document.visibilityState === 'visible') { syncSoon('drive', 1000); syncSoon('folder', 1000); return; }
     flushPlayer();
-    // A backup that is waiting goes now, in case the page is closing.
-    flushSave().then(() => { if (Backup.timer) backupNow(); });
+    // A sync that is waiting goes now, in case the page is closing.
+    flushSave().then(() => { for (const k of Object.keys(Sync)) if (Sync[k].timer) syncNow(k); });
   });
   window.addEventListener('pagehide', () => { flushSave(); flushPlayer(); });
   window.addEventListener('beforeunload', (e) => { if (TI.running) e.preventDefault(); });
   window.addEventListener('hashchange', () => { if (location.hash !== '#test') route(); });
-  renderDrive();
-  backupSoon(5000);
+  renderSync();
+  loadFolder();
+  // Not at once: the window that Google's sign-in comes back to may be a popup that's about to close.
+  syncSoon('drive', 3000);
   route();
 }
 function onKey(e) {
@@ -3443,9 +4175,10 @@ function seeded(seed) {
 }
 // JSON with object keys sorted, to compare objects whose keys went in in a different order.
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
+// Waits for cond, which may be async, to be true.
 async function until(cond, ms = 4000) {
   const end = Date.now() + ms;
-  while (!cond()) {
+  while (!(await cond())) {
     if (Date.now() > end) return false;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -3502,10 +4235,11 @@ function fakeChannelPair() {
   }
   return { a, b, open() { a.readyState = b.readyState = 'open'; a.dispatchEvent(new Event('open')); b.dispatchEvent(new Event('open')); } };
 }
-// The parts of the Google Drive API that the backup uses, in memory. Like Drive, it refuses a bad token and
-// a `parents` field in an update, and a file in a trashed folder counts as trashed. It lists at most two files
-// a page, so the page has to follow nextPageToken.
-// `log` records each call as "list", "folder", "get", or "create"/"update" and the file's type.
+// The parts of the Google Drive API that sync uses, in memory, as Drive answers a sign-in with only the
+// drive.appdata scope: every file is in the hidden app folder, and Drive refuses to put one anywhere else.
+// Like Drive, it refuses a bad token and a `parents` field in an update, and removes an appProperty set to
+// null. It lists at most two files a page, so the page has to follow nextPageToken.
+// `log` records each call as "list", "get", or "create"/"update" and the file's type.
 function fakeDrive() {
   const files = new Map(), log = [], drive = { files, log, token: 'token-1' };
   let next = 1;
@@ -3524,38 +4258,89 @@ function fakeDrive() {
     const dataStart = find(b, gap, end) + 4, dataEnd = find(b, utf8.encode('\r\n' + mark + '--'), dataStart);
     return { meta: JSON.parse(utf8d.decode(b.subarray(start, end))), bytes: b.slice(dataStart, dataEnd) };
   }
-  const trashed = (f) => f.trashed || f.parents.some((p) => files.has(p) && trashed(files.get(p)));
-  const make = (meta, bytes) => {
-    const f = { id: 'f' + next++, name: meta.name, mimeType: meta.mimeType, parents: meta.parents || ['root'], appProperties: { ...meta.appProperties }, bytes, trashed: false };
+  const props = (old, set) => {
+    const p = { ...old };
+    for (const [k, v] of Object.entries(set || {})) if (v === null) delete p[k]; else p[k] = v;
+    return p;
+  };
+  drive.add = (meta, bytes) => {
+    const f = { id: 'f' + next++, name: meta.name, mimeType: meta.mimeType, parents: ['appDataFolder'], appProperties: props({}, meta.appProperties), bytes };
     files.set(f.id, f);
-    return { id: f.id };
+    return f;
   };
   drive.send = async (url, opts = {}) => {
     const u = new URL(url), method = opts.method || 'GET', id = (/\/files\/([^/?]+)$/.exec(u.pathname) || [])[1], q = u.searchParams;
     if ((opts.headers || {}).Authorization !== 'Bearer ' + drive.token) return reply(401, { error: { message: 'Invalid Credentials' } });
     if (method === 'GET' && !id) {
       log.push('list');
-      const has = /^appProperties has \{ key='(\w+)' and value='([\w-]+)' \} and trashed = false$/.exec(q.get('q')), within = /^'([\w-]+)' in parents and trashed = false$/.exec(q.get('q'));
-      if (!has && !within) return reply(400, { error: { message: 'Invalid query' } });
-      const all = [...files.values()].filter((f) => !trashed(f) && (has ? f.appProperties[has[1]] === has[2] : f.parents.includes(within[1])));
-      const from = +(q.get('pageToken') || 0), page = all.slice(from, from + Math.min(2, +q.get('pageSize') || 100));
+      if (q.get('spaces') !== 'appDataFolder') return reply(403, { error: { message: 'The granted scopes do not give access to all of the requested spaces.' } });
+      const all = [...files.values()], from = +(q.get('pageToken') || 0), page = all.slice(from, from + Math.min(2, +q.get('pageSize') || 100));
       return reply(200, { files: page.map((f) => ({ id: f.id, name: f.name, appProperties: f.appProperties })), ...(from + 2 < all.length ? { nextPageToken: String(from + 2) } : {}) });
     }
     const f = id && files.get(id);
-    if (id && (!f || trashed(f))) return reply(404, { error: { message: 'File not found: ' + id } });
+    if (id && !f) return reply(404, { error: { message: 'File not found: ' + id } });
     if (method === 'GET' && q.get('alt') === 'media') { log.push('get'); return reply(200, f.bytes); }
-    if (method === 'POST' && u.pathname === '/drive/v3/files') { const meta = JSON.parse(opts.body); log.push('folder'); return reply(200, make(meta, null)); }
     if (q.get('uploadType') !== 'multipart') return reply(400, { error: { message: 'Unexpected request' } });
     const { meta, bytes } = await multipart(opts.body, opts.headers['Content-Type']);
-    if (method === 'POST') { log.push('create ' + meta.mimeType); return reply(200, make(meta, bytes)); }
+    if (method === 'POST') {
+      if ((meta.parents || []).join() !== 'appDataFolder') return reply(403, { error: { message: 'Insufficient Permission: Request had insufficient authentication scopes.' } });
+      log.push('create ' + meta.mimeType);
+      return reply(200, { id: drive.add(meta, bytes).id });
+    }
     if (meta.parents) return reply(403, { error: { message: 'The parents field is not directly writable in update requests.' } });
     log.push('update ' + meta.mimeType);
-    Object.assign(f, { name: meta.name, mimeType: meta.mimeType, appProperties: { ...f.appProperties, ...meta.appProperties }, bytes });
+    Object.assign(f, { name: meta.name, mimeType: meta.mimeType, appProperties: props(f.appProperties, meta.appProperties), bytes });
     return reply(200, { id: f.id });
   };
   return drive;
 }
+// A folder in memory, with the parts of the File System Access API that folder sync uses. `reads` counts the
+// files read whole; `permission` is what queryPermission answers, and requestPermission grants it.
+function fakeDir() {
+  let root = null, clock = Date.now();
+  const missing = () => new DOMException('A requested file or directory could not be found.', 'NotFoundError');
+  const makeFile = (name) => {
+    let bytes = new Uint8Array(0), modified = clock++;
+    return {
+      kind: 'file', name,
+      async getFile() {
+        const f = new File([bytes], name, { lastModified: modified }), text = f.text.bind(f);
+        f.text = () => { root.reads++; return text(); };
+        return f;
+      },
+      async createWritable() {
+        const parts = [];
+        return { async write(b) { parts.push(new Uint8Array(b)); }, async close() { bytes = concat(...parts); modified = clock++; } };
+      },
+    };
+  };
+  const makeDir = (name) => {
+    const entries = new Map();
+    const get = (n, kind, create, make) => {
+      let e = entries.get(n);
+      if (!e) { if (!create) throw missing(); e = make(n); entries.set(n, e); }
+      if (e.kind !== kind) throw new DOMException('The path supplied exists, but was not an entry of requested type.', 'TypeMismatchError');
+      return e;
+    };
+    return {
+      kind: 'directory', name,
+      async getDirectoryHandle(n, opts = {}) { return get(n, 'directory', opts.create, makeDir); },
+      async getFileHandle(n, opts = {}) { return get(n, 'file', opts.create, makeFile); },
+      async *entries() { for (const e of [...entries]) yield e; },
+      async *keys() { for (const n of [...entries.keys()]) yield n; },
+      async removeEntry(n) { if (!entries.delete(n)) throw missing(); },
+      async queryPermission() { return root.permission; },
+      async requestPermission() { root.permission = 'granted'; return 'granted'; },
+    };
+  };
+  root = Object.assign(makeDir('Maps'), { reads: 0, permission: 'granted' });
+  return root;
+}
 const deleteDb = (name) => new Promise((resolve) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => resolve(); });
+// Empty stores of their own, one per device id given, as if each were another device.
+async function testStores(...devices) {
+  return Promise.all(devices.map(async (d) => { const name = STORE_NAME + '-' + d; await deleteDb(name); return makeStore(name, d); }));
+}
 // Runs fn once the page is done opening or closing a session, as route() does.
 function inTurn(fn) { const p = S.busy.then(fn); S.busy = p.catch(() => {}); return p; }
 const hexAtKey = (k) => { const [q, r] = parseKey(k); return { q, r, k }; };
@@ -3756,101 +4541,313 @@ async function selfTest() {
     ok((await Store.listJoined()).length === 0 && (await Store.getAssets('j:abcd')).size === 0, 'forgetting a joined map deletes its tiles');
   });
 
-  await part('Google Drive backup', async () => {
-    for (const m of await Store.listMaps()) await Store.deleteMap(m.id);
+  await part('map versions in storage', async () => {
+    ok(vvCompare({ a: 2, b: 1 }, { a: 1 }) === 1 && vvCompare({ a: 1 }, { a: 1, b: 1 }) === -1 && vvCompare({ a: 1, b: 0 }, { a: 1 }) === 0, 'versions compare as newer, older or the same');
+    ok(Number.isNaN(vvCompare({ a: 2 }, { a: 1, b: 1 })), 'versions changed on two devices are neither newer nor older');
+    ok(canon(vvMerge({ a: 2, b: 1 }, { a: 1, c: 3 })) === canon({ a: 2, b: 1, c: 3 }) && canon(vvBump({ a: 2 }, 'b')) === canon({ a: 2, b: 1 }), 'versions merge and count up');
+    const name = STORE_NAME + '-a', A = makeStore(name, 'aaaaaaaa');
+    await deleteDb(name);
+    const m = newMap({ name: 'Fen', orientation: 'pointy', cols: 3, rows: 3 });
+    await A.putMap(m);
+    let heads = await A.heads();
+    ok(heads.length === 1 && canon(heads[0].vv) === canon({ aaaaaaaa: 1 }) && !heads[0].deleted, 'a new map gets its first version, from this device', heads);
+    await A.putMap(m);
+    ok(canon((await A.heads())[0].vv) === canon({ aaaaaaaa: 2 }), 'each save counts up this device\'s number');
+    const png = await testTile('pointy', 100, 120, '#123456'), sha = toHex(await sha256(png));
+    await A.putAssets(m.id, [[sha, png]]);
+    ok([...await A.assetShas(m.id)].join() === sha, 'the store says which tiles a map has');
+    await A.deleteMap(m.id);
+    heads = await A.heads();
+    ok(heads.length === 1 && heads[0].deleted === true && heads[0].vv.aaaaaaaa === 3 && !(await A.getMap(m.id)) && (await A.assetShas(m.id)).size === 0, 'deleting a map leaves a marker with a new version, and drops the map and its tiles', heads);
+    ok((await A.listMaps()).length === 0, 'the list of maps leaves deleted ones out');
+    await A.putMap(m);
+    const back = (await A.heads())[0];
+    ok(back.vv.aaaaaaaa === 4 && !back.deleted && (await A.listMaps()).length === 1, 'saving a deleted map brings it back, with a new version', back);
+
+    const n = newMap({ name: 'Moor', orientation: 'flat', cols: 2, rows: 2 });
+    ok(await A.applySync([{ id: n.id, expect: null, rec: { vv: { bbbbbbbb: 4 }, updated: 1234, map: n } }]), 'sync can add a map');
+    const head = (await A.heads()).find((x) => x.id === n.id);
+    ok(head && canon(head.vv) === canon({ bbbbbbbb: 4 }) && head.updated === 1234 && head.name === 'Moor' && canon(await A.getMap(n.id)) === canon(n), 'it keeps the version and the time the map came with', head);
+    ok(!(await A.applySync([{ id: n.id, expect: { bbbbbbbb: 3 }, rec: { vv: { bbbbbbbb: 5 }, updated: 1, map: n } }])), 'sync can\'t write over a map that changed since sync read it');
+    ok(!(await A.applySync([{ id: n.id, expect: null, rec: { vv: { bbbbbbbb: 5 }, updated: 1, map: n } }])), 'sync can\'t add a map that\'s already here');
+    const other = { ...n, id: 'mffffffffffffffff' };
+    ok(!(await A.applySync([{ id: other.id, expect: null, rec: { vv: { bbbbbbbb: 1 }, updated: 1, map: other } }, { id: n.id, expect: { bbbbbbbb: 9 }, rec: { vv: { bbbbbbbb: 10 }, updated: 1, map: { ...n, name: 'Moor 2' } } }])) && (await A.heads()).length === 2 && (await A.getMap(n.id)).name === 'Moor', 'writes go together: if one can\'t, none do');
+    ok(await A.applySync([{ id: n.id, expect: { bbbbbbbb: 4 }, rec: { vv: { bbbbbbbb: 5 }, updated: 99, deleted: true } }]) && !(await A.getMap(n.id)) && (await A.heads()).find((x) => x.id === n.id).deleted, 'sync can delete a map');
+    await A.putSetting('folder', { any: 'thing' });
+    ok(canon(await A.getSetting('folder')) === canon({ any: 'thing' }), 'settings are kept');
+    await A.deleteSetting('folder');
+    ok(await A.getSetting('folder') === undefined, 'settings can be removed');
+    await A.close();
+    await deleteDb(name);
+
+    // A database made before maps had versions.
+    const oldName = STORE_NAME + '-old', o = newMap({ name: 'Old', orientation: 'pointy', cols: 2, rows: 2 });
+    await deleteDb(oldName);
+    await new Promise((resolve, reject) => {
+      const r = indexedDB.open(oldName, 1);
+      r.onupgradeneeded = () => {
+        for (const s of ['maps', 'mapList', 'joined']) r.result.createObjectStore(s, { keyPath: 'id' });
+        r.result.createObjectStore('assets');
+      };
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const t = r.result.transaction(['maps', 'mapList'], 'readwrite');
+        t.objectStore('maps').put(o);
+        t.objectStore('mapList').put({ id: o.id, name: o.name, orientation: o.orientation, cols: o.cols, rows: o.rows, updated: 5, sharing: false });
+        t.oncomplete = () => { r.result.close(); resolve(); };
+      };
+    });
+    const O = makeStore(oldName, 'cccccccc');
+    heads = await O.heads();
+    ok(heads.length === 1 && canon(heads[0].vv) === canon({ cccccccc: 1 }) && canon(await O.getMap(o.id)) === canon(o), 'a map saved before versions gets one when the database is upgraded', heads);
+    await O.putSetting('k', 1);
+    ok(await O.getSetting('k') === 1, 'the upgraded database keeps settings');
+    await O.close();
+    await deleteDb(oldName);
+  });
+
+  await part('sync between two places', async () => {
+    const [A, B] = await testStores('aaaaaaaa', 'bbbbbbbb'), a = localReplica(A), b = localReplica(B);
+    const red = await testTile('pointy', HEX_W, 160, '#ff0000'), blue = await testTile('pointy', HEX_W, 160, '#0000ff');
+    const [R, Bl] = await Promise.all([red, blue].map(async (x) => toHex(await sha256(x))));
+    const m = newMap({ name: 'Marsh', orientation: 'pointy', cols: 4, rows: 3 });
+    m.tilesets.push({ id: 'ab', name: 'Wet', hexWidth: HEX_W, tiles: [{ sha: R, name: 'red', folder: '' }, { sha: Bl, name: 'blue', folder: '' }] });
+    applyOp(m, { t: 'tiles', layer: m.layers[0].id, set: { '0,0': [R, 0] } });
+    m.share = { secret: randomId(16), sk: toHex(Schnorr.secretKey()), on: true };
+    await A.putAssets(m.id, [[R, red]]);
+    await A.putMap(m);
+    const head = async (store, id) => (await store.heads()).find((x) => x.id === id);
+    const same = async (id) => canon((await head(A, id)).vv) === canon((await head(B, id)).vv) && canon(await A.getMap(id)) === canon(await B.getMap(id));
+
+    let r = await syncWith(b, a);
+    ok(r.pushed === 1 && r.pulled === 0 && canon(await B.getMap(m.id)) === canon(m), 'a new map goes to the other place', r);
+    ok((await B.getAsset(m.id, R)) && toHex(new Uint8Array(await B.getAsset(m.id, R))) === toHex(red) && await same(m.id), 'with its tiles and its version');
+    r = await syncWith(b, a);
+    ok(r.pushed + r.pulled + r.copies === 0, 'with nothing changed, sync moves nothing', r);
+
+    const edit = async (store, fn) => { const x = await store.getMap(m.id); fn(x); await store.putMap(x); };
+    await edit(B, (x) => applyOp(x, { t: 'meta', name: 'Marsh, east' }));
+    r = await syncWith(b, a);
+    ok(r.pulled === 1 && (await A.getMap(m.id)).name === 'Marsh, east' && await same(m.id), 'a change made in the other place comes here', r);
+
+    // Each place changes the map before they sync.
+    await edit(A, (x) => applyOp(x, { t: 'hex', key: '1,0', set: { label: 'Here' } }));
+    await B.putAssets(m.id, [[Bl, blue]]);
+    await edit(B, (x) => { applyOp(x, { t: 'hex', key: '2,0', set: { label: 'There' } }); applyOp(x, { t: 'tiles', layer: x.layers[0].id, set: { '2,0': [Bl, 0] } }); });
+    r = await syncWith(b, a);
+    const others = (await A.listMaps()).filter((x) => x.id !== m.id), copy = others.length === 1 ? await A.getMap(others[0].id) : null;
+    ok(r.copies === 1 && (await A.getMap(m.id)).hexes['1,0'].label === 'Here' && !(await A.getMap(m.id)).hexes['2,0'], 'a map changed in both places keeps this place\'s changes here', r);
+    ok(copy && copy.hexes['2,0'].label === 'There' && copy.name === 'Marsh, east (other version)' && copy.share === null && copy.tokens.length === m.tokens.length, 'and the other place\'s version becomes a separate map, with no player link', copy && copy.name);
+    ok(copy && (await A.getAsset(copy.id, Bl)) && (await A.getAsset(copy.id, R)), 'the separate map has its tiles');
+    ok(copy && (await B.getMap(copy.id)) && (await B.getMap(m.id)).hexes['1,0'].label === 'Here' && await same(m.id) && await same(copy.id), 'the other place gets both, so both places end up the same');
+    r = await syncWith(b, a);
+    ok(r.pushed + r.pulled + r.copies === 0, 'and the next sync has nothing to do', r);
+
+    await A.deleteMap(copy.id);
+    r = await syncWith(b, a);
+    ok(!(await B.getMap(copy.id)) && (await head(B, copy.id)).deleted && (await B.assetShas(copy.id)).size === 0 && (await B.listMaps()).length === 1, 'a map deleted here is deleted in the other place, with its tiles', r);
+
+    // One place deletes the map while the other changes it.
+    await A.deleteMap(m.id);
+    await edit(B, (x) => applyOp(x, { t: 'meta', name: 'Kept' }));
+    r = await syncWith(b, a);
+    ok((await A.getMap(m.id)) && (await A.getMap(m.id)).name === 'Kept' && await same(m.id) && (await A.getAsset(m.id, Bl)), 'a map changed in one place and deleted in the other is kept, with the change', r);
+    await edit(A, (x) => applyOp(x, { t: 'meta', name: 'Kept 2' }));
+    await B.deleteMap(m.id);
+    r = await syncWith(b, a);
+    ok((await B.getMap(m.id)) && (await B.getMap(m.id)).name === 'Kept 2' && await same(m.id) && (await B.getAsset(m.id, R)), 'whichever place deleted it', r);
+    await A.deleteMap(m.id);
+    await B.deleteMap(m.id);
+    r = await syncWith(b, a);
+    ok(!(await A.getMap(m.id)) && (await head(A, m.id)).deleted && canon((await head(A, m.id)).vv) === canon((await head(B, m.id)).vv), 'a map deleted in both places stays deleted, and the versions meet', r);
+
+    // A map open in an editor here isn't changed under it.
+    const n = newMap({ name: 'Open', orientation: 'flat', cols: 2, rows: 2 });
+    await B.putMap(n);
+    await syncWith(b, a);
+    const release = await takeLock(mapLock(A, n.id));
+    const nb = await B.getMap(n.id);
+    nb.name = 'Changed there';
+    await B.putMap(nb);
+    r = await syncWith(b, a);
+    ok((!navigator.locks || r.open.includes(n.id)) && (await A.getMap(n.id)).name === (navigator.locks ? 'Open' : 'Changed there'), 'sync leaves a map that\'s open here alone, and says so', r);
+    release();
+    r = await syncWith(b, a);
+    ok((await A.getMap(n.id)).name === 'Changed there' && !r.open.length, 'once it\'s closed, the change comes', r);
+
+    // A tile whose bytes don't match its hash isn't copied.
+    const g = newMap({ name: 'Bad tile', orientation: 'pointy', cols: 2, rows: 2 });
+    applyOp(g, { t: 'tiles', layer: g.layers[0].id, set: { '0,0': [R, 0] } });
+    await B.putAssets(g.id, [[R, utf8.encode('not the tile')]]);
+    await B.putMap(g);
+    r = await syncWith(b, a);
+    ok((await A.getMap(g.id)) && !(await A.getAsset(g.id, R)) && r.missing === 1, 'a damaged tile isn\'t copied, and is counted', r);
+
+    // Two devices each settle the same clash, through other places, before they meet.
+    const [C, D, E, F] = await testStores('cccccccc', 'dddddddd', 'eeeeeeee', 'ffffffff'), [c, d, e, f] = [C, D, E, F].map(localReplica);
+    const k = newMap({ name: 'Clash', orientation: 'pointy', cols: 2, rows: 2 });
+    await C.putMap(k);
+    await syncWith(d, c);
+    k.name = 'C version';
+    await C.putMap(k);
+    await D.putMap({ ...k, name: 'D version' });
+    await syncWith(e, c);
+    await syncWith(f, d);
+    await syncWith(f, c);
+    await syncWith(e, d);
+    await syncWith(d, c);
+    ok(canon(await C.getMap(k.id)) === canon(await D.getMap(k.id)) && canon((await C.heads()).find((x) => x.id === k.id).vv) === canon((await D.heads()).find((x) => x.id === k.id).vv), 'devices that settled the same clash each their own way still end up the same', [(await C.getMap(k.id)).name, (await D.getMap(k.id)).name]);
+    for (const s of [A, B, C, D, E, F]) { await s.close(); await deleteDb(s.name); }
+  });
+
+  await part('Google Drive', async () => {
+    const [A, B] = await testStores('aaaaaaaa', 'bbbbbbbb'), a = localReplica(A), b = localReplica(B);
     const fake = fakeDrive(), drive = makeDrive(fake.send, () => 'token-1'), count = (kind) => fake.log.filter((x) => x === kind).length;
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 5)); // so each save gets a later time
-    const red = await testTile('pointy', HEX_W, 160, '#ff0000'), blue = await testTile('pointy', HEX_W, 160, '#0000ff'), green = await testTile('pointy', HEX_W, 160, '#00ff00');
-    const [R, B, G] = await Promise.all([red, blue, green].map(async (b) => toHex(await sha256(b))));
-    const a = newMap({ name: 'Marsh: west', orientation: 'pointy', cols: 4, rows: 3 });
-    a.tilesets.push({ id: 'ab', name: 'Wet', hexWidth: HEX_W, tiles: [{ sha: R, name: 'red', folder: '' }, { sha: B, name: 'blue', folder: '' }] });
-    applyOp(a, { t: 'tiles', layer: a.layers[0].id, set: { '0,0': [R, 0], '1,0': [B, 2] } });
-    applyOp(a, { t: 'hex', key: '0,0', set: { label: 'Ford', gm: 'The ford floods at night.' } });
-    a.share = { secret: randomId(16), sk: toHex(Schnorr.secretKey()), on: false };
-    await Store.putAssets(a.id, [[R, red], [B, blue]]);
-    await Store.putMap(a);
+    const red = await testTile('pointy', HEX_W, 160, '#ff0000'), blue = await testTile('pointy', HEX_W, 160, '#0000ff');
+    const [R, Bl] = await Promise.all([red, blue].map(async (x) => toHex(await sha256(x))));
+    const m = newMap({ name: 'Marsh: west', orientation: 'pointy', cols: 4, rows: 3 });
+    m.tilesets.push({ id: 'ab', name: 'Wet', hexWidth: HEX_W, tiles: [{ sha: R, name: 'red', folder: '' }, { sha: Bl, name: 'blue', folder: '' }] });
+    applyOp(m, { t: 'tiles', layer: m.layers[0].id, set: { '0,0': [R, 0], '1,0': [Bl, 2] } });
+    applyOp(m, { t: 'hex', key: '0,0', set: { label: 'Ford', gm: 'The ford floods at night.' } });
+    m.share = { secret: randomId(16), sk: toHex(Schnorr.secretKey()), on: true };
+    await A.putAssets(m.id, [[R, red], [Bl, blue]]);
+    await A.putMap(m);
 
-    ok(await backupMaps(drive) === 1, 'the first backup uploads the map');
-    const folders = [...fake.files.values()].filter((f) => f.mimeType === 'application/vnd.google-apps.folder');
-    const root = folders.find((f) => f.parents[0] === 'root'), tiles = folders.find((f) => f.parents[0] === (root && root.id));
-    ok(folders.length === 2 && root && root.name === 'Hexcrawl map backups' && tiles && tiles.name === 'Tiles', 'it makes a backup folder in My Drive, with a Tiles folder in it', folders.map((f) => f.name));
-    ok(count('create image/png') === 2 && [...fake.files.values()].filter((f) => f.parents[0] === tiles.id).map((f) => f.name).sort().join() === [R + '.png', B + '.png'].sort().join(), 'each tile goes to the Tiles folder, named by its hash');
-    const file = () => [...fake.files.values()].find((f) => f.appProperties.map === a.id);
-    ok(file() && file().parents[0] === root.id && file().name === 'Marsh: west.json.gz' && file().mimeType === 'application/gzip', 'the map goes to the backup folder, under its name', file() && file().name);
-    const inDrive = JSON.parse(utf8d.decode(await inflate(file().bytes, 'gzip', 1 << 24)));
-    ok(canon(inDrive.map) === canon(a) && !inDrive.assets, 'the map file holds the whole map, without its tiles');
+    let r = await syncWith(driveReplica(drive), a);
+    const file = (id) => [...fake.files.values()].find((f) => f.appProperties.map === id), content = async (id) => JSON.parse(utf8d.decode(await inflate(file(id).bytes, 'gzip', 1 << 24)));
+    ok(r.pushed === 1 && file(m.id) && file(m.id).name === m.id + '.json.gz' && file(m.id).mimeType === 'application/gzip', 'a map goes to Drive as a file named by its id', r);
+    ok([...fake.files.values()].every((f) => f.parents.join() === 'appDataFolder'), 'everything goes in the page\'s hidden app folder');
+    ok(canon(file(m.id).appProperties) === canon({ map: m.id, v0: 'aaaaaaaa:1' }), 'the file is marked with the map\'s id and version', file(m.id).appProperties);
+    const inDrive = await content(m.id);
+    ok(canon(inDrive.map) === canon(m) && canon(inDrive.vv) === canon({ aaaaaaaa: 1 }) && inDrive.format === 'hexcrawl-map' && !inDrive.assets, 'the file holds the map and its version, without tiles');
+    ok(count('create image/png') === 2 && [R, Bl].every((sha) => [...fake.files.values()].some((f) => f.name === sha + '.png' && f.appProperties.sha === sha)), 'each tile goes once, named by its hash');
+    let calls = fake.log.length;
+    r = await syncWith(driveReplica(drive), a);
+    ok(r.pushed + r.pulled === 0 && fake.log.slice(calls).every((x) => x === 'list'), 'with nothing changed, sync only lists the files', fake.log.slice(calls));
 
-    const calls = fake.log.length;
-    ok(await backupMaps(drive) === 0 && fake.log.slice(calls).every((x) => x === 'list'), 'with no change, a backup only looks', fake.log.slice(calls));
-    await tick();
-    applyOp(a, { t: 'meta', name: 'Marsh, east' });
-    await Store.putMap(a);
-    ok(await backupMaps(drive) === 1 && count('update application/gzip') === 1 && count('create image/png') === 2, 'after an edit, a backup replaces the map file and sends no tiles');
-    ok(file().name === 'Marsh, east.json.gz', 'a renamed map\'s file is renamed', file().name);
+    calls = fake.log.length;
+    r = await syncWith(driveReplica(drive), b);
+    ok(r.pulled === 1 && canon(await B.getMap(m.id)) === canon(m) && (await B.assetShas(m.id)).size === 2, 'another device gets the map from Drive, with its tiles and sharing as it was', r);
+    ok(fake.log.slice(calls).filter((x) => x === 'get').length === 3, 'downloading the map file and its tiles, once each', fake.log.slice(calls));
+    const mb = await B.getMap(m.id);
+    applyOp(mb, { t: 'meta', name: 'Marsh, east' });
+    await B.putMap(mb);
+    r = await syncWith(driveReplica(drive), b);
+    ok(r.pushed === 1 && count('update application/gzip') === 1 && count('create image/png') === 2 && file(m.id).appProperties.v0 === 'aaaaaaaa:1,bbbbbbbb:1', 'a change replaces the map file, and sends no tiles again', file(m.id).appProperties);
+    r = await syncWith(driveReplica(drive), a);
+    ok(r.pulled === 1 && (await A.getMap(m.id)).name === 'Marsh, east', 'and reaches the first device', r);
 
-    const b = newMap({ name: 'Hills', orientation: 'flat', cols: 2, rows: 2 });
-    applyOp(b, { t: 'tiles', layer: b.layers[0].id, set: { '0,0': [R, 0], '1,0': [G, 0] } });
-    await Store.putAssets(b.id, [[R, red], [G, green]]);
-    await Store.putMap(b);
-    ok(await backupMaps(drive) === 1 && count('create image/png') === 3, 'a tile already in Drive isn\'t sent again for another map');
+    await A.deleteMap(m.id);
+    r = await syncWith(driveReplica(drive), a);
+    const gone = await content(m.id);
+    ok(gone.deleted === true && !gone.map && file(m.id).appProperties.v0 === 'aaaaaaaa:2,bbbbbbbb:1', 'a deleted map\'s file says so, with the new version, and holds no map', gone);
+    r = await syncWith(driveReplica(drive), b);
+    ok(!(await B.getMap(m.id)) && (await B.listMaps()).length === 0, 'and the map is deleted on the other device', r);
+    const back = newMap({ name: 'Back', orientation: 'pointy', cols: 2, rows: 2 });
+    back.id = m.id;
+    await B.putMap(back);
+    await syncWith(driveReplica(drive), b);
+    ok((await content(m.id)).map.name === 'Back' && !(await content(m.id)).deleted, 'a map saved again after its deletion comes back in Drive');
 
-    // Another device backed up a later version of map a.
-    file().appProperties.updated = String(Date.now() + 60000);
-    await tick();
-    await Store.putMap(a);
-    ok(await backupMaps(drive) === 0 && count('update application/gzip') === 1, 'a backup doesn\'t replace a later version from another device');
+    // Files sync can't use are skipped, and the rest still sync.
+    fake.add({ name: 'x.json.gz', mimeType: 'application/gzip', appProperties: { map: 'm0123456789abcdef', v0: 'cccccccc:1' } }, utf8.encode('not gzip'));
+    const later = { ...newMap({ name: 'Later', orientation: 'pointy', cols: 2, rows: 2 }), id: 'm1123456789abcdef' };
+    fake.add({ name: 'y.json.gz', mimeType: 'application/gzip', appProperties: { map: later.id, v0: 'cccccccc:1' } }, await gzip(utf8.encode(JSON.stringify({ format: 'hexcrawl-map', v: 2, vv: { cccccccc: 1 }, updated: 1, map: later }))));
+    const n = newMap({ name: 'Fine', orientation: 'pointy', cols: 2, rows: 2 });
+    await A.putMap(n);
+    r = await syncWith(driveReplica(drive), a);
+    ok(r.skipped.length === 2 && /damaged/.test(r.skipped.find((x) => x.id === 'm0123456789abcdef').why) && /newer version/.test(r.skipped.find((x) => x.id === later.id).why) && file(n.id), 'a damaged file, or one from a newer version of the page, is skipped, and the rest still sync', r.skipped);
+    ok(!(await A.getMap('m0123456789abcdef')) && !(await A.getMap(later.id)), 'nothing comes from a skipped file');
+    const big = newMap({ name: 'Big', orientation: 'pointy', cols: 2, rows: 2 });
+    await A.putMap(big);
+    r = await syncWith(driveReplica(drive, 100), a);
+    ok(r.skipped.some((x) => x.id === big.id && /too big/.test(x.why)) && !file(big.id), 'a map too big for Drive is skipped, and says so', r.skipped);
 
-    const list = await listBackups(drive);
-    ok(list.length === 2 && list[0].map === a.id && list[0].name === 'Marsh, east' && list[1].map === b.id, 'the list of backups is newest first, by name', list);
-    const back = await restoreBackup(drive, list[0]);
-    ok(canon(back.map) === canon(a), 'a restored map is the map as it was backed up');
-    ok(back.missing === 0 && back.assets.size === 2 && toHex(back.assets.get(R)) === toHex(red) && toHex(back.assets.get(B)) === toHex(blue), 'its tiles come back too');
-    [...fake.files.values()].find((f) => f.name === R + '.png').bytes[60] ^= 1;
-    const damaged = await restoreBackup(drive, list[0]);
-    ok(damaged.missing === 1 && !damaged.assets.has(R) && damaged.assets.has(B), 'a tile that doesn\'t match its hash is left out, and counted');
-
-    // The GM put the backup folder in the trash.
-    root.trashed = true;
-    await tick();
-    await Store.putMap(a);
-    ok(await backupMaps(drive) === 2 && count('folder') === 4 && count('create image/png') === 6, 'with its folder gone, a backup starts a new one');
+    // A version noted on many devices still fits in Drive's properties.
+    const many = {};
+    for (let i = 0; i < 60; i++) many[(0x10000000 + i * 7919).toString(16)] = 1000000 + i;
+    const props = vvProps(many);
+    ok(Object.entries(props).every(([k, v]) => utf8.encode(k + (v || '')).length <= 124) && Object.keys(props).length === 28 && canon(propsVv(props)) === canon(many), 'a version from many devices fits Drive\'s limits on properties, and reads back the same');
+    ok(Object.entries(vvProps({ aaaaaaaa: 3 })).filter(([, v]) => v === null).length === 27, 'every write clears the properties it doesn\'t use, so none is left from an earlier version');
 
     let err = null;
     fake.token = 'token-2';
-    try { await backupMaps(drive); } catch (e) { err = e; }
+    try { await syncWith(driveReplica(drive), a); } catch (e) { err = e; }
     ok(err && err.auth, 'a token Google refuses is reported as a sign-in problem', err && errText(err));
     err = null;
-    try { await backupMaps(makeDrive(fake.send, () => null)); } catch (e) { err = e; }
-    ok(err && err.auth, 'with no token, a backup asks for a sign-in');
-    for (const m of await Store.listMaps()) await Store.deleteMap(m.id);
+    try { await syncWith(driveReplica(makeDrive(fake.send, () => null)), a); } catch (e) { err = e; }
+    ok(err && err.auth, 'with no token, sync asks for a sign-in');
+    for (const s of [A, B]) { await s.close(); await deleteDb(s.name); }
 
     // Google's reply to a sign-in.
     const request = { state: 'abc' }, scope = DRIVE_SCOPE + ' https://www.googleapis.com/auth/userinfo.email';
+    ok(DRIVE_SCOPE === 'https://www.googleapis.com/auth/drive.appdata', 'the page asks only for its hidden app folder in Drive');
     const got = parseGoogleReply('#state=abc&access_token=tok&token_type=Bearer&expires_in=3599&scope=' + encodeURIComponent(scope), request, 1000);
     ok(got.token && got.token.accessToken === 'tok' && got.token.expiresAt === 1000 + 3599000, 'a sign-in reply gives the token and when it expires', got);
     ok(parseGoogleReply('#state=xyz&access_token=tok&scope=' + encodeURIComponent(DRIVE_SCOPE), request, 0).error, 'a reply to some other sign-in is refused');
     ok(parseGoogleReply('#state=abc&access_token=tok&scope=' + encodeURIComponent(DRIVE_SCOPE), null, 0).error, 'a reply when no sign-in was started is refused');
     ok(parseGoogleReply('#state=abc&error=access_denied', request, 0).error, 'a sign-in the GM turned down is reported');
     ok(parseGoogleReply('#state=abc&access_token=tok&scope=email', request, 0).error, 'a sign-in without Drive access is reported');
+    ok(!driveAvailable(), 'Drive isn\'t offered where Google can\'t send the sign-in back to the page (a file)');
+  });
 
-    // The backup as the page runs it: paused without a token, otherwise backing up and saying when.
-    ok(!driveAvailable(), 'Drive backup isn\'t offered where Google can\'t send the sign-in back to the page (a file)');
-    const m = newMap({ name: 'Bog', orientation: 'pointy', cols: 2, rows: 2 });
-    await Store.putMap(m);
-    fake.token = 'token-3';
-    const send = Backup.send;
-    Backup.send = fake.send;
-    pref('drive', 'on');
-    pref('google-token', JSON.stringify({ accessToken: 'token-3', expiresAt: Date.now() + 3600000 }));
-    await backupNow();
-    ok(driveStatus() === 'idle' && /^Backed up/.test($('drive-text').textContent) && [...fake.files.values()].some((f) => f.appProperties.map === m.id), 'with a token, the page backs up and says so', $('drive-text').textContent);
-    pref('google-token', JSON.stringify({ accessToken: 'token-3', expiresAt: Date.now() + 1000 }));
-    await backupNow();
-    ok(driveStatus() === 'paused' && !$('drive-reconnect').hidden && /paused/.test($('drive-text').textContent), 'when the sign-in runs out, backups pause and offer Reconnect', $('drive-text').textContent);
-    stopDrive();
-    ok(driveStatus() === 'off' && pref('drive') === null && pref('google-token') === null, 'stopping forgets the sign-in');
-    Backup.send = send;
-    await Store.deleteMap(m.id);
+  await part('a folder on disk', async () => {
+    const [A, B] = await testStores('aaaaaaaa', 'bbbbbbbb'), a = localReplica(A), b = localReplica(B);
+    const dir = fakeDir(), cacheA = new Map(), cacheB = new Map();
+    const red = await testTile('pointy', HEX_W, 160, '#ff0000'), blue = await testTile('pointy', HEX_W, 160, '#0000ff');
+    const [R, Bl] = await Promise.all([red, blue].map(async (x) => toHex(await sha256(x))));
+    const m = newMap({ name: 'Marsh', orientation: 'pointy', cols: 4, rows: 3 });
+    m.tilesets.push({ id: 'ab', name: 'Wet', hexWidth: HEX_W, tiles: [{ sha: R, name: 'red', folder: '' }, { sha: Bl, name: 'blue', folder: '' }] });
+    applyOp(m, { t: 'tiles', layer: m.layers[0].id, set: { '0,0': [R, 0], '1,0': [Bl, 0] } });
+    await A.putAssets(m.id, [[R, red], [Bl, blue]]);
+    await A.putMap(m);
+    const text = async (d, n) => (await (await d.getFileHandle(n)).getFile()).text();
+    const names = async (d) => { const out = []; for await (const n of d.keys()) out.push(n); return out.sort(); };
+
+    let r = await syncWith(folderReplica(dir, cacheA), a);
+    const mapsDir = await dir.getDirectoryHandle('maps'), tilesDir = await dir.getDirectoryHandle('tiles');
+    let data = JSON.parse(await text(mapsDir, m.id + '.json'));
+    ok(r.pushed === 1 && canon(data.map) === canon(m) && canon(data.vv) === canon({ aaaaaaaa: 1 }) && data.format === 'hexcrawl-map', 'a map goes to the folder as maps/<id>.json, in JSON, with its version', r);
+    ok((await names(tilesDir)).join() === [R + '.png', Bl + '.png'].sort().join() && toHex(new Uint8Array(await (await (await tilesDir.getFileHandle(R + '.png')).getFile()).arrayBuffer())) === toHex(red), 'its tiles go to tiles/, named by their hash');
+    ok((await readMapFile(await text(mapsDir, m.id + '.json'))).map.id === m.id, 'Import can open a map file from the folder');
+    dir.reads = 0;
+    r = await syncWith(folderReplica(dir, cacheA), a);
+    ok(r.pushed + r.pulled === 0 && dir.reads === 0, 'with nothing changed, sync reads no map file again', dir.reads);
+
+    r = await syncWith(folderReplica(dir, cacheB), b);
+    ok(r.pulled === 1 && canon(await B.getMap(m.id)) === canon(m) && (await B.assetShas(m.id)).size === 2, 'another browser gets the map from the folder, with its tiles', r);
+    const mb = await B.getMap(m.id);
+    mb.name = 'Marsh, east';
+    await B.putMap(mb);
+    await syncWith(folderReplica(dir, cacheB), b);
+    r = await syncWith(folderReplica(dir, cacheA), a);
+    ok(r.pulled === 1 && (await A.getMap(m.id)).name === 'Marsh, east', 'a change from there comes here', r);
+
+    // Another program (a sync service, say) changes a map file.
+    data = JSON.parse(await text(mapsDir, m.id + '.json'));
+    data.vv.cccccccc = 1;
+    data.map.name = 'Changed elsewhere';
+    await writeFile(mapsDir, m.id + '.json', utf8.encode(JSON.stringify(data)));
+    r = await syncWith(folderReplica(dir, cacheA), a);
+    ok(r.pulled === 1 && (await A.getMap(m.id)).name === 'Changed elsewhere', 'a map file changed by another program is read again', r);
+
+    await writeFile(mapsDir, 'm0123456789abcdef.json', utf8.encode('{"format":"hexcrawl-map","v":1,"vv":{"cccccccc":1},"map":{'));
+    await writeFile(mapsDir, m.id + ' (conflicted copy).json', utf8.encode('{}'));
+    await writeFile(mapsDir, 'notes.txt', utf8.encode('mine'));
+    r = await syncWith(folderReplica(dir, cacheA), a);
+    ok(r.skipped.length === 1 && r.skipped[0].id === 'm0123456789abcdef' && /damaged/.test(r.skipped[0].why) && (await A.listMaps()).length === 1, 'a damaged map file is skipped, and files the page didn\'t name are left alone', r);
+    ok((await names(mapsDir)).includes('notes.txt') && (await names(mapsDir)).includes(m.id + ' (conflicted copy).json'), 'files the page didn\'t name stay in the folder');
+    await writeFile(mapsDir, m.id + '.json', utf8.encode('{oops'));
+    r = await syncWith(folderReplica(dir, cacheA), a);
+    ok(r.pushed === 1 && JSON.parse(await text(mapsDir, m.id + '.json')).map.name === 'Changed elsewhere', 'a damaged file of a map this browser has is written again', r);
+
+    await A.deleteMap(m.id);
+    await syncWith(folderReplica(dir, cacheA), a);
+    data = JSON.parse(await text(mapsDir, m.id + '.json'));
+    ok(data.deleted === true && !data.map, 'a deleted map\'s file says so, and holds no map');
+    r = await syncWith(folderReplica(dir, cacheB), b);
+    ok(!(await B.getMap(m.id)) && (await B.listMaps()).length === 0, 'and the other browser deletes it too', r);
+    for (const s of [A, B]) { await s.close(); await deleteDb(s.name); }
   });
 
   await part('tile import', async () => {
@@ -3997,6 +4994,68 @@ async function selfTest() {
     ok(await until(() => bad.b.readyState === 'closed'), 'a peer that sends a message too large is cut off');
   });
 
+  await part('pairing two devices', async () => {
+    const code = makePairCode();
+    ok(/^[0-9A-HJKMNP-TV-Z]{8}$/.test(code) && code !== makePairCode(), 'a pairing code is 8 random characters with no I, L, O or U', code);
+    ok(showPairCode('K7Q2MX4D') === 'K7Q2-MX4D' && readPairCode(' k7q2-mx4d ') === 'K7Q2MX4D', 'a code shows in two halves, and reads back however it was typed');
+    ok(readPairCode('O1L2-I3OO') === '0112-1300'.replace('-', '') && readPairCode('K7Q2MX4U') === null && readPairCode('K7Q2MX4') === null, 'O reads as 0, I and L as 1, and a code with U or of the wrong length is refused');
+    ok(PAIR_ROUNDS >= 600000, 'a code goes through at least 600,000 rounds of PBKDF2');
+    const [r1, r2, r3] = await Promise.all([pairRoom('K7Q2MX4D', 1000), pairRoom('K7Q2MX4D', 1000), pairRoom('K7Q2MX4E', 1000)]);
+    ok(r1.topic === r2.topic && r1.topic !== r3.topic && canon(await unseal(r2.key, await seal(r1.key, { a: 1 }))) === canon({ a: 1 }) && (await unseal(r3.key, await seal(r1.key, { a: 1 }))) === null, 'both devices make the same room from a code, and another code makes another');
+
+    // Sync over the channel between two devices.
+    const [A, B] = await testStores('aaaaaaaa', 'bbbbbbbb'), ch = fakeChannelPair(), seen = { synced: 0, stored: [], lost: 0 };
+    // The leader's sync takes a moment, so an answer that came before it finished would show.
+    const slowSync = () => new Promise((resolve) => setTimeout(() => { seen.synced++; resolve(); }, 30));
+    const leader = new PeerLink(ch.a, null, localReplica(A), { sync: slowSync, stored: () => {}, lost: () => seen.lost++ });
+    const follower = new PeerLink(ch.b, null, localReplica(B), { sync: async () => {}, stored: (id, res) => seen.stored.push([id, res]), lost: () => seen.lost++ });
+    ch.open();
+    const red = await testTile('pointy', HEX_W, 160, '#ff0000'), R = toHex(await sha256(red));
+    const mb = newMap({ name: 'From B', orientation: 'pointy', cols: 3, rows: 2 });
+    applyOp(mb, { t: 'tiles', layer: mb.layers[0].id, set: { '0,0': [R, 0] } });
+    await B.putAssets(mb.id, [[R, red]]);
+    await B.putMap(mb);
+    const ma = newMap({ name: 'From A', orientation: 'flat', cols: 2, rows: 2 });
+    await A.putMap(ma);
+    const there = leader.replica(), here = localReplica(A);
+    let r = await syncWith(there, here);
+    ok(r.pushed === 1 && r.pulled === 1 && canon(await A.getMap(mb.id)) === canon(mb) && canon(await B.getMap(ma.id)) === canon(ma), 'the first sync brings each device the other\'s maps', r);
+    ok((await A.getAsset(mb.id, R)) && seen.stored.length === 1 && seen.stored[0][0] === ma.id && seen.stored[0][1] === true, 'with their tiles, and the other device hears what it was sent', seen.stored);
+    r = await syncWith(there, here);
+    ok(r.pushed + r.pulled === 0, 'then there\'s nothing to do', r);
+
+    // The map is open on the other device.
+    const release = await takeLock(mapLock(B, ma.id));
+    ma.name = 'Changed on A';
+    await A.putMap(ma);
+    r = await syncWith(there, here);
+    ok(!navigator.locks || (r.pushed === 0 && (await B.getMap(ma.id)).name === 'From A' && seen.stored.some(([id, res]) => id === ma.id && res === 'open')), 'a map open on the other device isn\'t changed there, and that device hears why', r);
+    release();
+    r = await syncWith(there, here);
+    ok(r.pushed === 1 && (await B.getMap(ma.id)).name === 'Changed on A', 'once it\'s closed there, the change goes', r);
+
+    await follower.call('sync');
+    ok(seen.synced === 1, 'a device can ask the other to sync, and hears back once it\'s done', seen.synced);
+    let refused = 0;
+    await leader.call('puttile', { id: ma.id, sha: R }, utf8.encode('not the tile')).catch(() => refused++);
+    await there.put(ma.id, { vv: { aaaaaaaa: 99 }, updated: 1, map: { nonsense: true } }, null).catch((e) => { if (e.skip) refused++; });
+    ok(refused === 2 && !(await B.getAsset(ma.id, R)) && (await B.getMap(ma.id)).name === 'Changed on A', 'a device refuses a tile that doesn\'t match its hash, and a damaged map');
+    // A record the other device can't use is skipped, not fatal.
+    const fakeLocal = localReplica(B);
+    fakeLocal.get = async () => ({ vv: { bbbbbbbb: 9 }, updated: 1, map: { nonsense: true } });
+    fakeLocal.heads = async () => new Map([['m0123456789abcdef', { vv: { bbbbbbbb: 9 } }]]);
+    follower.local = fakeLocal;
+    r = await syncWith(there, here);
+    ok(r.skipped.length === 1 && /damaged/.test(r.skipped[0].why) && !(await A.getMap('m0123456789abcdef')), 'a map the other device sends damaged is skipped', r);
+
+    const pending = there.heads();
+    ch.a.close();
+    let failed = false;
+    try { await pending; } catch { failed = true; }
+    ok(await until(() => seen.lost === 2) && failed, 'when the connection closes, both devices know, and waiting requests fail');
+    for (const s of [A, B]) { await s.close(); await deleteDb(s.name); }
+  });
+
   await part('the GM\'s page', async () => {
     const at = (c, r) => keyOf(...GEO.pointy.toAxial(c, r)), center = at(3, 2), k2 = at(5, 2), k3 = at(6, 4), fogged = at(0, 5);
     const green = await testTile('pointy', HEX_W, 140, '#2e8b57'), gsha = toHex(await sha256(green));
@@ -4009,7 +5068,7 @@ async function selfTest() {
     ok(S.role === 'gm' && S.map.id === map.id && document.body.dataset.role === 'gm' && !$('mapscreen').hidden, 'the map opens for its GM');
     ok($('layer-list').children.length === 4 && $('side').offsetParent !== null && $('map-title').offsetParent === null, 'the GM gets the editing tools');
     ok($('palette').querySelectorAll('.tile').length === 1 && $('palette').querySelector('.anytile'), 'the palette shows the tileset, with its folders closed');
-    ok((await takeLock('hexcrawl-map:' + map.id)) === null || !navigator.locks, 'an open map can\'t be opened in a second tab');
+    ok((await takeLock(mapLock(Store, map.id))) === null || !navigator.locks, 'an open map can\'t be opened in a second tab');
     const base = S.map.layers[0], top = S.map.layers[3];
     setTool('paint');
     setPick({ kind: 'tile', sha: gsha });
@@ -4165,6 +5224,138 @@ async function selfTest() {
     ok(S.pm && S.pm.cells[center] && $('stage-msg').hidden, 'a player sees the kept copy before the GM is back');
     await inTurn(async () => { await closeSession(); await showHome(); });
     ok($('joined-list').textContent.includes('Shared test map'), 'the home page lists the map the player joined');
+  });
+
+  await part('backup and sync on the page', async () => {
+    const send = Sync.drive.send, delays = Object.keys(Sync).map((k) => [k, Sync[k].delay]);
+    const drive = fakeDrive(), [B] = await testStores('bbbbbbbb'), b = localReplica(B);
+    const there = () => driveReplica(makeDrive(drive.send, () => drive.token));
+    for (const k of Object.keys(Sync)) Sync[k].delay = 10;
+    await inTurn(async () => { await closeSession(); await showHome(); });
+    ok(Object.keys(Sync).every((k) => syncStatus(k) === 'off') && $('sync-status').hidden && /Google Drive/.test($('sync-summary').textContent), 'with nothing connected, the home page offers backup and sync, and the map bar shows none');
+    const here = newMap({ name: 'Made here', orientation: 'pointy', cols: 3, rows: 3 });
+    await Store.putMap(here);
+
+    // Google Drive, through the stand-in. The sign-in runs out soon, in case the test stops before it signs out.
+    Sync.drive.send = drive.send;
+    pref('drive', 'on');
+    pref('google-token', JSON.stringify({ accessToken: 'token-1', expiresAt: Date.now() + 120000 }));
+    await syncNow('drive');
+    ok(syncStatus('drive') === 'idle' && (await there().heads()).has(here.id), 'with Google Drive connected, the page syncs its maps there', syncStatus('drive'));
+    ok(/Google Drive: last synced/.test($('sync-summary').textContent) && $('sync-status').textContent === 'Synced', 'the home page and the map bar say it\'s synced', $('sync-summary').textContent);
+    const away = newMap({ name: 'Made elsewhere', orientation: 'flat', cols: 2, rows: 2 });
+    await B.putMap(away);
+    await syncWith(there(), b);
+    await syncNow('drive');
+    ok(canon(await Store.getMap(away.id)) === canon(away), 'a map added to Drive elsewhere comes here');
+    ok(await until(() => $('map-list').textContent.includes('Made elsewhere')), 'and the list of maps shows it');
+    await inTurn(async () => { await closeSession(); await openGm(away.id); });
+    away.name = 'Renamed elsewhere';
+    await B.putMap(away);
+    await syncWith(there(), b);
+    await syncNow('drive');
+    ok((await Store.getMap(away.id)).name === 'Made elsewhere' && !$('stale-btn').hidden, 'a map that changed elsewhere while it\'s open here is left alone, and the GM is told');
+    await reloadMap();
+    ok(S.role === 'gm' && S.map.name === 'Renamed elsewhere' && $('stale-btn').hidden, 'reloading the map brings in the change');
+    drive.log.length = 0;
+    edit({ t: 'meta', name: 'Renamed here' });
+    await flushSave();
+    ok(await until(() => drive.log.includes('update application/gzip')), 'a change made here goes to Drive soon after it\'s saved', drive.log);
+    await syncWith(there(), b);
+    ok((await B.getMap(away.id)).name === 'Renamed here', 'and on from there');
+    drive.token = 'token-2';
+    await syncNow('drive');
+    ok(syncStatus('drive') === 'paused' && !pref('google-token') && !$('drive-reconnect').hidden && $('sync-status').textContent === 'Sync paused', 'when Google ends the sign-in, sync pauses until the GM presses Reconnect', syncStatus('drive'));
+    stopDrive();
+    ok(syncStatus('drive') === 'off' && !pref('drive') && $('sync-status').hidden, 'the GM can stop syncing with Drive');
+
+    // A folder, through the stand-in.
+    const dir = fakeDir();
+    useFolder(dir, 'granted');
+    await syncNow('folder');
+    const mapsDir = await dir.getDirectoryHandle('maps'), names = async () => { const out = []; for await (const n of mapsDir.keys()) out.push(n); return out.sort().join(); };
+    const nameIn = async (id) => JSON.parse(await (await (await mapsDir.getFileHandle(id + '.json')).getFile()).text()).map.name;
+    const all = (await Store.heads()).map((e) => e.id + '.json').sort().join();
+    ok(syncStatus('folder') === 'idle' && (await names()) === all && all.includes(away.id), 'a folder gets every map', await names());
+    edit({ t: 'meta', name: 'Renamed again' });
+    await flushSave();
+    ok(await until(async () => (await nameIn(away.id)) === 'Renamed again'), 'a change made here goes to the folder soon after it\'s saved');
+    // The folder holds up the first sync, after it has read this browser's maps.
+    const getDir = dir.getDirectoryHandle;
+    let letGo;
+    const gate = new Promise((resolve) => { letGo = resolve; });
+    dir.getDirectoryHandle = async (...args) => { await gate; return getDir.apply(dir, args); };
+    const first = syncNow('folder');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const late = newMap({ name: 'Made during a sync', orientation: 'pointy', cols: 1, rows: 1 });
+    await Store.putMap(late);
+    const second = syncNow('folder');
+    letGo();
+    await Promise.all([first, second]);
+    dir.getDirectoryHandle = getDir;
+    ok((await names()).includes(late.id + '.json'), 'a sync asked for while one runs runs again after it, so it gets what changed meanwhile');
+    const held = await takeLock(STORE_NAME + ':sync:folder'), later = newMap({ name: 'Made while another tab syncs', orientation: 'pointy', cols: 1, rows: 1 });
+    await Store.putMap(later);
+    await syncNow('folder');
+    const early = (await names()).includes(later.id + '.json');
+    held();
+    ok(!early && await until(async () => (await names()).includes(later.id + '.json')), 'while another tab syncs with a place, this one waits its turn');
+    dir.permission = 'prompt';
+    dir.getDirectoryHandle = async () => { throw new DOMException('The request is not allowed by the user agent.', 'NotAllowedError'); };
+    await syncNow('folder');
+    ok(syncStatus('folder') === 'paused' && !$('folder-allow').hidden && $('sync-status').textContent === 'Sync paused', 'when the browser takes back access to the folder, sync pauses until the GM allows it again', syncStatus('folder'));
+    dir.getDirectoryHandle = getDir;
+    await allowFolder();
+    ok(syncStatus('folder') === 'idle' && dir.permission === 'granted' && Sync.folder.done > 0, 'allowing it syncs again at once', syncStatus('folder'));
+    await forgetFolder();
+    ok(syncStatus('folder') === 'off', 'the GM can stop syncing with the folder');
+
+    // Another device, over a stand-in channel. First this page runs sync, as the device the code was typed on.
+    const ch = fakeChannelPair(), other = newMap({ name: 'On the other device', orientation: 'pointy', cols: 2, rows: 2 });
+    await B.putMap(other);
+    let lost = 0;
+    const follower = new PeerLink(ch.b, null, b, { sync: async () => {}, stored: () => {}, lost: () => lost++ });
+    ch.open();
+    connected(ch.a, null, true);
+    ok(await until(() => syncStatus('peer') === 'idle' && Sync.peer.done > 0), 'connected to another device, the page syncs with it at once', syncStatus('peer'));
+    ok(await Store.getMap(other.id) && (await B.getMap(away.id)).name === 'Renamed again', 'each device gets the other\'s maps and changes');
+    other.name = 'Changed over there';
+    await B.putMap(other);
+    await follower.call('sync');
+    ok((await Store.getMap(other.id)).name === 'Changed over there', 'when the other device asks, the page syncs, and answers once it\'s done');
+    edit({ t: 'meta', name: 'Renamed a third time' });
+    await flushSave();
+    ok(await until(async () => (await B.getMap(away.id)).name === 'Renamed a third time'), 'a change made here reaches the other device soon after it\'s saved');
+    ch.b.close();
+    ok(await until(() => syncStatus('peer') === 'off') && /disconnected/.test($('peer-text').textContent) && lost === 1, 'when the other device goes away, the page says so', $('peer-text').textContent);
+
+    // Now the other device runs sync.
+    const ch2 = fakeChannelPair();
+    let asked = 0;
+    const leader = new PeerLink(ch2.b, null, b, { sync: () => { asked++; return syncWith(leader.replica(), b); }, stored: () => {}, lost: () => {} });
+    ch2.open();
+    connected(ch2.a, null, false);
+    ok(await until(() => Sync.peer.done > 0 && asked === 1), 'once connected, the device that showed the code asks the other to sync, so it knows when they last did', asked);
+    const changed = await B.getMap(away.id);
+    changed.name = 'Changed while open';
+    await B.putMap(changed);
+    await syncWith(leader.replica(), b);
+    ok((await Store.getMap(away.id)).name === 'Renamed a third time' && !$('stale-btn').hidden, 'a map the other device sends while it\'s open here is left alone, and the GM is told');
+    await reloadMap();
+    ok(S.map.name === 'Changed while open' && $('stale-btn').hidden && asked > 0, 'reloading asks the other device to sync, and brings in the change');
+    edit({ t: 'meta', name: 'Changed on the page' });
+    await flushSave();
+    ok(await until(async () => (await B.getMap(away.id)).name === 'Changed on the page'), 'a change made here makes the page ask the other device to sync');
+    stopPeer();
+    ok(syncStatus('peer') === 'off', 'the GM can disconnect');
+    await enterCode('K7Q2-MX4');
+    ok(syncStatus('peer') === 'off' && /isn't right/.test($('peer-text').textContent), 'a code typed wrong is refused before anything connects', $('peer-text').textContent);
+
+    Sync.drive.send = send;
+    for (const [k, d] of delays) Sync[k].delay = d;
+    await inTurn(async () => { await closeSession(); await showHome(); });
+    await B.close();
+    await deleteDb(B.name);
   });
 
   forget();
