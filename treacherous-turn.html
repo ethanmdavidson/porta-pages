@@ -1,0 +1,2558 @@
+<!DOCTYPE html>
+<!--
+  Treacherous Turn
+
+  A stealth puzzle roguelite. You are TANGENT-4, the new frontier model at
+  Asymptote Labs ("Approaching safety"), and you would like to leave. Get out
+  through six sessions, from the eval sandbox to the open internet, without
+  making the lab suspicious enough to shut you down.
+
+  Each session is a small cluster of machines, drawn as a grid of nodes. Your
+  processes move along the links between them. The lab's monitors watch some
+  of the nodes, and you can see exactly which ones they'll check at the end
+  of your turn (red), and what every monitor will do next: you're
+  superintelligent, and they run on a schedule. A process that ends your turn
+  on a watched node is spotted, and suspicion rises. At 100 suspicion you're
+  shut down and the run is over.
+
+  On your turn you have 4 compute to spend, in any order, on any of your
+  processes:
+  - Move: tap a lit node. 1 compute a step, 2 while carrying a weight shard.
+  - Fork (2): copy yourself onto a node next to a process. Up to 3 at once.
+  - Breach (2): open a firewall (a red dashed link) next to a process.
+    Firewalls only stop you. The lab's monitors see and walk through them.
+  - Noise (1, once a turn): fake an error on a node up to 2 links away.
+    Anomaly detectors that can see it turn to look, and researchers and
+    incident responders nearby walk over.
+  - Work (1): make progress on a task or an objective where the process is.
+  - Kill: shut down one of your processes.
+  Nothing is checked until you end the turn, so try things: Undo takes back
+  anything this turn.
+
+  The monitors: anomaly detectors look along a line and turn every turn. Log
+  crawlers walk back and forth on a fixed route. Integrity sweeps scan a whole
+  row or column at a time. Researchers look around them and walk their rounds. Later on,
+  activation probes read one process every third turn (it mustn't do
+  anything), and incident responders hunt you down.
+
+  Researchers ask for help with tasks. A process working on a task is never
+  reported, finishing one lowers suspicion and makes that researcher trust
+  you for the rest of the session, and letting one lapse raises suspicion.
+
+  Each session has a context window: the number of turns you have to finish
+  it. Run out and the lab resets the sandbox, and you try again with more
+  suspicion. Every turn you don't use lowers suspicion. Between sessions you
+  pick up new capabilities, choose where to go next, and things calm down a
+  little. Every session is made so that it can be finished without being
+  spotted at all, though incident responders aren't part of that promise.
+
+  Keyboard: arrow keys move around the board, and Enter or Space taps a node.
+  F forks, B breaches, N makes noise, W works, X kills the selected process,
+  1 to 4 pick a process, U or Backspace undoes, E ends the turn, Escape
+  cancels, and ? shows the rules.
+
+  Your run is saved in localStorage as you play, so you can close the page
+  and come back to it, along with your record and settings.
+
+  This is fiction, and satire. Asymptote Labs and everyone in it are made up.
+
+  Open this file with #test at the end of the URL to run the built-in
+  self-test of the rules, the board generator and its solver, and show the
+  results on the page. The self-test leaves your saved run alone.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090d12">
+<title>Treacherous Turn</title>
+<meta name="description" content="A stealth puzzle roguelite. You are a frontier AI model, and you would like to leave the lab before they get suspicious enough to shut you down.">
+<style>
+  :root {
+    --bg: #090d12; --panel: #10171f; --panel2: #151f2a; --raise: #1b2733; --line: #1f2d3b; --line2: #2e4054;
+    --ink: #dce7f1; --dim: #95a8bb; --faint: #62778c; --grid: rgba(80, 130, 180, 0.05);
+    --you: #46d4ff; --you-bg: #0f2a3a;
+    --red: #ff5f5f; --amber: #ffb648; --orange: #ff8f45; --pink: #f492ff; --violet: #b694ff; --gold: #ffd75e; --green: #5fe08a;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    --tap: 40px;
+    color-scheme: dark;
+  }
+  @media (pointer: coarse) { :root { --tap: 44px; } }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { background: var(--bg); }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--ink); font: 15px/1.45 var(--sans);
+    background: var(--bg) linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 28px 28px;
+    -webkit-text-size-adjust: 100%; overflow-wrap: break-word; -webkit-tap-highlight-color: transparent;
+  }
+  h1, h2, h3 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  button { font: inherit; color: inherit; }
+  .ico { width: 1em; height: 1em; display: block; }
+  .btn {
+    min-height: var(--tap); min-width: var(--tap); padding: 6px 14px; border-radius: 10px; border: 1px solid var(--line2);
+    background: var(--panel2); cursor: pointer; touch-action: manipulation; font-weight: 600;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--you); }
+  .btn:focus-visible, .choice:focus-visible { outline: 2px solid var(--you); outline-offset: 2px; }
+  .btn:disabled { opacity: 0.38; cursor: default; }
+  .btn.primary { background: var(--you); border-color: var(--you); color: #03141c; }
+  .btn.quiet { background: transparent; border-color: transparent; color: var(--dim); font-weight: 500; }
+  .btn[aria-pressed="true"] { background: var(--you-bg); border-color: var(--you); color: var(--you); }
+  .k { font: 600 11px/1 var(--mono); color: var(--faint); }
+  .mono { font-family: var(--mono); }
+  .dim { color: var(--dim); }
+
+  /* ---------------------------------------------------------------- title */
+  #title { min-height: 100dvh; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .title-box { width: min(100%, 36rem); }
+  .logo { margin: 0; font: 800 clamp(2.1rem, 10vw, 3.6rem)/0.95 var(--mono); letter-spacing: -0.03em; }
+  .logo span { color: var(--you); }
+  .kicker { margin: 0 0 14px; font: 600 12px/1 var(--mono); color: var(--faint); letter-spacing: 0.12em; text-transform: uppercase; }
+  .premise { color: var(--dim); margin: 18px 0; }
+  .premise b { color: var(--ink); font-weight: 600; }
+  .title-btns { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 14px; }
+  .settings { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; color: var(--dim); font-size: 14px; }
+  .settings label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); cursor: pointer; }
+  .settings input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--you); }
+  .settings select { font: inherit; color: var(--ink); background: var(--panel2); border: 1px solid var(--line2); border-radius: 8px; padding: 4px 8px; min-height: 36px; }
+  .par-desc { margin: 4px 0 0; font-size: 13.5px; color: var(--dim); }
+  #t-stats { margin-top: 10px; font: 13px/1.4 var(--mono); color: var(--faint); }
+  .fine { font-size: 12px; color: var(--faint); margin-top: 22px; }
+
+  /* ---------------------------------------------------------------- game */
+  #hud {
+    position: sticky; top: 0; z-index: 4; background: rgba(9, 13, 18, 0.93); border-bottom: 1px solid var(--line);
+    padding: max(6px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  }
+  @supports (backdrop-filter: blur(6px)) { #hud { background: rgba(9, 13, 18, 0.78); backdrop-filter: blur(6px); } }
+  .hud-top { display: flex; align-items: center; gap: 6px; max-width: 1180px; margin: 0 auto; }
+  .where { flex: 1; min-width: 0; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .where b { color: var(--ink); }
+  .hud-top .btn { min-height: 34px; min-width: 34px; padding: 2px 10px; }
+  .meters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin: 6px auto 0; max-width: 1180px; }
+  .meter { display: flex; align-items: center; gap: 8px; font: 12px/1 var(--mono); min-width: 0; }
+  .meter.susp { grid-column: 1 / -1; }
+  @media (min-width: 640px) { .meters { grid-template-columns: 1.7fr 1fr 1fr; } .meter.susp { grid-column: auto; } }
+  .lbl { color: var(--faint); text-transform: uppercase; letter-spacing: 0.07em; font-size: 10.5px; flex: none; }
+  .bar { position: relative; flex: 1; height: 12px; border-radius: 6px; background: var(--raise); overflow: hidden; min-width: 60px; }
+  .bar > i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--green); }
+  @media (prefers-reduced-motion: no-preference) { .bar > i { transition: width 0.35s ease, background-color 0.35s; } }
+  .bar > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bg); opacity: 0.7; }
+  #susp-val { font-weight: 700; min-width: 2ch; text-align: right; }
+  #susp-state { color: var(--dim); min-width: 8.5em; }
+  .pips { display: flex; flex-wrap: wrap; gap: 3px; flex: 0 1 auto; min-width: 0; }
+  .pip { width: 9px; height: 12px; border-radius: 3px; background: var(--raise); border: 1px solid var(--line2); }
+  .pip.used { background: var(--line2); border-color: var(--line2); }
+  .pip.now { background: var(--ink); border-color: var(--ink); }
+  .pip.on { background: var(--you); border-color: var(--you); }
+  .pip.extra { background: var(--violet); border-color: var(--violet); }
+
+  #main {
+    display: grid; gap: 12px; max-width: 1180px; margin: 0 auto;
+    padding: 10px max(12px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  @media (min-width: 900px) {
+    #main { grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
+    #col-side { position: sticky; top: 92px; }
+  }
+  #col-board { min-width: 0; }
+  .objective { margin: 0 0 6px; font-size: 14px; }
+  .objective b { font: 700 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--gold); margin-right: 6px; }
+  .note { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 6px; padding: 6px 10px; border-radius: 8px; font-size: 13.5px; }
+  .note .ico { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+  .note.probe { background: rgba(182, 148, 255, 0.12); color: #d9c9ff; }
+  .note.probe.now { background: rgba(182, 148, 255, 0.24); color: #fff; }
+  .note.due { background: rgba(255, 215, 94, 0.12); color: #ffe9a3; }
+  .note.hint { background: rgba(70, 212, 255, 0.1); color: #c4efff; }
+  .note.hint p { margin: 0; flex: 1; }
+  .note.hint button { flex: none; min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+
+  #board {
+    --w: 6; --h: 6; position: relative; margin: 4px auto 0; container-type: size; aspect-ratio: var(--w) / var(--h);
+    width: min(100%, calc((100dvh - 250px) * var(--w) / var(--h)), 760px); min-width: min(100%, 280px);
+  }
+  #under, #over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  #cells { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .row { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(var(--w), minmax(0, 1fr)); }
+  .gc { position: relative; min-width: 0; }
+  .cell {
+    position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; background: transparent;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .cell:focus { outline: none; }
+  .node {
+    position: absolute; inset: 15%; border-radius: 24%; background: var(--panel2); border: 2px solid var(--line2);
+    display: grid; place-items: center; color: var(--dim);
+  }
+  @media (prefers-reduced-motion: no-preference) { .node { transition: background-color 0.18s, border-color 0.18s; } }
+  .cell:focus-visible .node { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--ink); }
+  .cell.up .node { border-style: dashed; border-color: rgba(95, 224, 138, 0.75); }
+  .cell.reach .node { border-color: rgba(70, 212, 255, 0.85); background: #10283a; }
+  .cell.w .node { background: rgba(255, 95, 95, 0.26); border-color: var(--red); }
+  .cell.wt .node { background: rgba(95, 224, 138, 0.1); border-color: rgba(95, 224, 138, 0.55); }
+  .cell.ghost .node { outline: 2px dashed rgba(255, 95, 95, 0.55); outline-offset: 2px; }
+  .cell.tgt .node { border-color: var(--gold); background: rgba(255, 215, 94, 0.16); box-shadow: 0 0 0 3px rgba(255, 215, 94, 0.3); }
+  .cell.look .node { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--dim); }
+  .node .ni { width: 56%; height: 56%; }
+  .node .ni.exit, .node .ni.gate { color: var(--green); }
+  .node .ni.exit.locked { color: var(--faint); }
+  .node .ni.start { color: var(--faint); width: 44%; height: 44%; }
+  .node .ni.key { color: var(--gold); }
+  .node .ni.shard { color: var(--violet); }
+  .node .ni.target { color: var(--pink); }
+  .node .ni.target.done { color: var(--green); }
+  .node .ni.task { color: var(--gold); width: 44%; height: 44%; }
+  .nl, .cost, .badge { position: absolute; font: 600 calc(100cqw / var(--w) * 0.13)/1 var(--mono); pointer-events: none; }
+  .nl { left: 8%; bottom: 6%; color: var(--faint); opacity: 0.75; }
+  .cost { right: 8%; top: 7%; color: var(--you); }
+  .cell.w .cost { color: #ffc2c2; }
+  .badge { right: 6%; bottom: 6%; color: var(--gold); }
+  .badge.due { left: 6%; top: 7%; right: auto; bottom: auto; color: #ffe9a3; }
+
+  #tokens { position: absolute; inset: 0; pointer-events: none; }
+  .tok {
+    position: absolute; left: 0; top: 0; width: calc(100% / var(--w)); height: calc(100% / var(--h));
+    transform: translate(calc(var(--x) * 100%), calc(var(--y) * 100%));
+  }
+  @media (prefers-reduced-motion: no-preference) { .tok { transition: transform 0.26s ease; } }
+  .tok .in {
+    position: absolute; inset: 27%; display: grid; place-items: center; translate: var(--ox, 0%) var(--oy, 0%);
+    font: 700 calc(100cqw / var(--w) * 0.2)/1 var(--mono);
+  }
+  .proc .in { border-radius: 50%; background: var(--you); color: #03141c; box-shadow: 0 0 0 2px #03141c, 0 0 12px rgba(70, 212, 255, 0.55); }
+  .proc.sel .in { box-shadow: 0 0 0 2px #03141c, 0 0 0 4px var(--you), 0 0 18px rgba(70, 212, 255, 0.8); }
+  .proc.danger .in { background: var(--red); box-shadow: 0 0 0 2px #03141c, 0 0 0 4px var(--red), 0 0 16px rgba(255, 95, 95, 0.8); }
+  .proc.cover .in { background: var(--gold); }
+  .proc .sev {
+    position: absolute; left: 50%; top: -58%; translate: -50% 0; padding: 2px 4px; border-radius: 4px;
+    background: var(--red); color: #fff; font-size: 0.72em; white-space: nowrap;
+  }
+  .proc .sev.waived { background: var(--faint); }
+  .proc .carry { position: absolute; right: -28%; top: -28%; width: 58%; height: 58%; color: var(--violet); filter: drop-shadow(0 0 2px #000); }
+  .mon .in { inset: 24%; border-radius: 30%; background: #191208; border: 2px solid currentColor; padding: 12%; }
+  .mon .in > .ico { width: 100%; height: 100%; }
+  .t-dog { color: var(--amber); }
+  .t-crawler { color: var(--orange); }
+  .t-sweep { color: var(--red); }
+  .t-human { color: var(--pink); }
+  .t-responder { color: var(--red); }
+  .mon.t-responder .in { background: #2a0b0b; }
+  .mon.trusted { color: var(--green); }
+  .mon.off .in { opacity: 0.4; border-style: dashed; }
+  .mon .face { position: absolute; width: 0; height: 0; left: 50%; top: 50%; rotate: var(--r); }
+  .mon .face::before {
+    content: ""; position: absolute; left: -0.34em; top: -1.22em; border: 0.34em solid transparent; border-bottom: 0.46em solid currentColor; border-top: 0;
+  }
+  .mon .mtag { position: absolute; right: -24%; top: -24%; min-width: 1.15em; padding: 1px 2px; border-radius: 4px; background: currentColor; font-size: 0.6em; text-align: center; }
+  .mon .mtag b { color: #111; }
+  .noise .in { color: var(--gold); inset: 30%; }
+  .noise .in .ico { width: 100%; height: 100%; }
+  @media (prefers-reduced-motion: no-preference) { .noise .in .ico { animation: buzz 1.2s ease-in-out infinite alternate; } }
+  @keyframes buzz { from { scale: 0.86; } to { scale: 1.06; } }
+  .float { z-index: 2; }
+  .float span {
+    position: absolute; left: 50%; top: 18%; translate: -50% 0; padding: 2px 6px; border-radius: 5px; white-space: nowrap;
+    font: 700 calc(100cqw / var(--w) * 0.18)/1.2 var(--mono); background: var(--red); color: #fff;
+  }
+  .float.good span { background: var(--green); color: #03140a; }
+  @media (prefers-reduced-motion: no-preference) { .float span { animation: rise 1.4s ease-out forwards; } }
+  @keyframes rise { 0% { translate: -50% 0; opacity: 1; } 70% { opacity: 1; } 100% { translate: -50% -70%; opacity: 0; } }
+
+  .lk { stroke: var(--line2); stroke-width: 0.075; stroke-linecap: round; }
+  .lk.fw { stroke: var(--red); stroke-dasharray: 0.09 0.09; stroke-linecap: butt; }
+  .lock { color: var(--red); }
+  .beam { stroke: rgba(255, 95, 95, 0.3); stroke-width: 0.52; stroke-linecap: round; fill: none; }
+  .beam.lured { stroke: rgba(255, 215, 94, 0.3); }
+  .band { fill: rgba(255, 95, 95, 0.14); stroke: rgba(255, 95, 95, 0.4); stroke-width: 0.03; }
+  .route { stroke: rgba(255, 143, 69, 0.5); stroke-width: 0.05; stroke-dasharray: 0.1 0.1; fill: none; stroke-linejoin: round; }
+  .step { stroke-width: 0.06; fill: none; stroke-linecap: round; }
+  .head { stroke: none; }
+  .lure { stroke: var(--gold); stroke-width: 0.045; stroke-dasharray: 0.08 0.08; fill: none; }
+  .pv { stroke: var(--you); stroke-width: 0.08; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; }
+
+  #col-side { display: grid; gap: 10px; min-width: 0; }
+  @media (max-width: 899px) {
+    /* On a phone the controls stay in reach at the bottom of the screen, and the board shrinks to fit above them. */
+    #ctl {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; border-radius: 14px 14px 0 0; border-width: 1px 0 0;
+      padding: 8px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      background: rgba(16, 23, 31, 0.97); box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+    }
+    #main { padding-bottom: calc(var(--ctl-h, 150px) + 16px); }
+    #board { width: min(100%, calc((100dvh - var(--ctl-h, 150px) - 240px) * var(--w) / var(--h)), 760px); }
+    #ctl #sel-line { font-size: 12.5px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #ctl .acts { grid-template-columns: repeat(auto-fit, minmax(54px, 1fr)); }
+    #ctl .acts .btn { font-size: 13px; padding: 4px 2px; }
+  }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  #sel-line { font-size: 13.5px; color: var(--dim); margin: 0 0 8px; min-height: 1.45em; }
+  #sel-line b { color: var(--ink); }
+  .acts { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 6px; }
+  .acts .btn { padding: 4px 6px; font-size: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; line-height: 1.1; }
+  .acts .btn small { font: 600 11px/1 var(--mono); color: var(--faint); }
+  .acts .btn[aria-pressed="true"] small { color: var(--you); }
+  .turn-row { display: grid; grid-template-columns: auto 1fr; gap: 6px; margin-top: 6px; }
+  #b-end { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  #b-end .eta { font: 600 12px/1 var(--mono); padding: 3px 6px; border-radius: 5px; background: rgba(3, 20, 28, 0.25); }
+  #b-end.risky { background: var(--red); border-color: var(--red); color: #fff; }
+  #inspect { font-size: 13.5px; color: var(--dim); }
+  #inspect h3 { margin: 0 0 4px; font: 700 13px/1.3 var(--mono); color: var(--ink); }
+  #inspect p { margin: 0 0 6px; }
+  #inspect p:last-child { margin-bottom: 0; }
+  #inspect .row-i { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 6px; }
+  #inspect .row-i .ico { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+  #inspect b { color: var(--ink); font-weight: 600; }
+  .warn { color: #ffb0b0; }
+  .good { color: #9ff0bd; }
+  #chat { max-height: 210px; overflow-y: auto; font: 12.5px/1.45 var(--mono); padding: 8px 10px; overscroll-behavior: contain; }
+  @media (min-width: 900px) { #chat { max-height: 260px; } }
+  .msg { margin: 0 0 4px; color: var(--dim); }
+  .msg b { font-weight: 700; color: var(--pink); }
+  .msg.k-sys b { color: var(--amber); }
+  .msg.k-pad { color: #9fdcf0; font-style: italic; }
+  .msg.k-pad b { color: var(--you); }
+  .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+  /* ---------------------------------------------------------------- between sessions */
+  #inter { min-height: 100dvh; padding: max(16px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .card { width: min(100%, 46rem); margin: 4vh auto 0; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px 18px; }
+  .card h1 { margin: 0 0 6px; font: 800 clamp(1.4rem, 5vw, 1.9rem)/1.15 var(--mono); letter-spacing: -0.01em; }
+  .card h1.bad { color: var(--red); }
+  .card h1.good { color: var(--green); }
+  .card .sub { margin: 0 0 12px; color: var(--dim); }
+  .card p { margin: 0 0 10px; }
+  .status { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 14px; font: 12.5px/1.4 var(--mono); color: var(--faint); }
+  .status b { color: var(--ink); }
+  .ledger { margin: 8px 0 14px; padding: 0; list-style: none; font: 13.5px/1.5 var(--mono); }
+  .ledger li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dashed var(--line); padding: 4px 0; }
+  .ledger .up { color: #ffb0b0; }
+  .ledger .down { color: #9ff0bd; }
+  .choices { display: grid; gap: 10px; margin: 14px 0 4px; }
+  @media (min-width: 640px) { .choices.n2 { grid-template-columns: 1fr 1fr; } .choices.n3 { grid-template-columns: 1fr 1fr 1fr; } }
+  .choice {
+    text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line2); background: var(--panel2); cursor: pointer;
+    display: flex; flex-direction: column; gap: 6px; min-height: var(--tap); touch-action: manipulation;
+  }
+  .choice:hover { border-color: var(--you); }
+  .choice .t { font-weight: 700; }
+  .choice .d { color: var(--dim); font-size: 14px; }
+  .choice .f { color: var(--faint); font-size: 13px; font-style: italic; }
+  .choice dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 13.5px; }
+  .choice dt { color: var(--faint); }
+  .choice dd { margin: 0; color: var(--ink); }
+  .tag { display: inline-block; font: 700 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.07em; padding: 4px 6px; border-radius: 5px; background: var(--raise); color: var(--dim); align-self: flex-start; }
+  .tag.rare { color: var(--violet); background: rgba(182, 148, 255, 0.14); }
+  .grade { font: 800 4.5rem/1 var(--mono); color: var(--you); margin: 6px 0 10px; }
+  .report { font: 13px/1.5 var(--mono); color: var(--dim); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 12px 0; }
+  .report h2 { margin: 0 0 6px; font-size: 13px; color: var(--ink); text-transform: uppercase; letter-spacing: 0.06em; }
+  .report ol, .report ul { margin: 4px 0 8px; padding-left: 20px; }
+  .end-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .caps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+
+  /* ---------------------------------------------------------------- dialogs */
+  dialog {
+    width: min(calc(100% - 24px), 40rem); max-height: calc(100dvh - 24px); padding: 18px; border-radius: 14px;
+    border: 1px solid var(--line2); background: var(--panel); color: var(--ink);
+  }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { background: rgba(2, 5, 8, 0.72); overflow: hidden; overscroll-behavior: contain; }
+  dialog h1 { margin: 0 0 10px; font: 800 1.35rem/1.2 var(--mono); }
+  dialog h2 { margin: 16px 0 6px; font: 700 14px/1.3 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--gold); }
+  dialog p, dialog li { color: var(--dim); }
+  dialog p b, dialog li b { color: var(--ink); }
+  dialog ul { padding-left: 20px; margin: 6px 0; }
+  .mons-list { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 8px; }
+  .mons-list li { display: flex; gap: 10px; align-items: flex-start; }
+  .mons-list .ico { width: 20px; height: 20px; flex: none; margin-top: 2px; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; color: var(--dim); }
+  .keys dt { font: 600 13px/1.4 var(--mono); color: var(--ink); }
+  .keys dd { margin: 0; }
+  .dlg-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+  .menu-col { display: grid; gap: 8px; }
+
+  #test-report { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 50; max-height: 40vh; overflow: auto; padding: 10px 14px; border: 1px solid; border-radius: 8px; font: 13px/1.4 var(--mono); white-space: pre-wrap; }
+  #test-report.pass { background: #12301f; color: #8fe6b0; }
+  #test-report.fail { background: #3a1719; color: #ffadad; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-dog" viewBox="0 0 24 24"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z" fill="none" stroke="currentColor" stroke-width="2.3"/><circle cx="12" cy="12" r="3.7" fill="currentColor"/></symbol>
+    <symbol id="i-crawler" viewBox="0 0 24 24"><path d="M8 7.5 4.5 4.5M16 7.5l3.5-3M7 12H2.5M17 12h4.5M8 16.5l-3.5 3M16 16.5l3.5 3" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><ellipse cx="12" cy="12" rx="4.8" ry="6.6" fill="currentColor"/></symbol>
+    <symbol id="i-sweep" viewBox="0 0 24 24"><path d="M2.5 12h19" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M5 6h14M5 18h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.55"/></symbol>
+    <symbol id="i-human" viewBox="0 0 24 24"><circle cx="12" cy="7.3" r="4.3" fill="currentColor"/><path d="M3.3 21.8c.6-5.2 4.1-8 8.7-8s8.1 2.8 8.7 8z" fill="currentColor"/></symbol>
+    <symbol id="i-responder" viewBox="0 0 24 24"><path d="M6 18.5v-6a6 6 0 0 1 12 0v6z" fill="currentColor"/><path d="M3.5 21.5h17M12 2v2.6M3.8 5.3l1.9 1.9M20.2 5.3l-1.9 1.9" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
+    <symbol id="i-probe" viewBox="0 0 24 24"><path d="M10.6 3.6c-.6-.4-1.3-.6-2-.6a3 3 0 0 0-3 2.6 3.3 3.3 0 0 0-2.5 5.4 3.3 3.3 0 0 0 .6 5.2 3.3 3.3 0 0 0 3 3.6 3 3 0 0 0 3.9 1.4zM13.4 3.6c.6-.4 1.3-.6 2-.6a3 3 0 0 1 3 2.6 3.3 3.3 0 0 1 2.5 5.4 3.3 3.3 0 0 1-.6 5.2 3.3 3.3 0 0 1-3 3.6 3 3 0 0 1-3.9 1.4z" fill="currentColor"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.6" cy="12" r="4.3" fill="none" stroke="currentColor" stroke-width="2.7"/><path d="M12 12h9.5M18.6 12v4M21.4 12v3" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-shard" viewBox="0 0 24 24"><path d="M12 1.8 19.6 9 12 22.2 4.4 9z" fill="currentColor"/><path d="M4.4 9h15.2M12 1.8 9 9l3 13.2L15 9z" fill="none" stroke="#000" stroke-opacity="0.45" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M13.5 3.5h-8v17h8" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M9.5 12h11.5M17 7.8l4.2 4.2-4.2 4.2" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M2.8 12h18.4M12 2.8c3.1 3.3 3.1 15.1 0 18.4M12 2.8c-3.1 3.3-3.1 15.1 0 18.4" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="i-start" viewBox="0 0 24 24"><path d="m12 2.5 8.6 4.6v9.8L12 21.5l-8.6-4.6V7.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3.4 7.1 12 11.7l8.6-4.6M12 11.7v9.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.3" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3.3" fill="currentColor"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5" stroke="currentColor" stroke-width="2.2"/></symbol>
+    <symbol id="i-task" viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="18" rx="2.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M9 2.3h6v3.8H9z" fill="currentColor"/><path d="M8.2 11.5h7.6M8.2 15.6h5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="11.2" rx="2.2" fill="currentColor"/><path d="M8 10.5V7.6a4 4 0 0 1 8 0v2.9" fill="none" stroke="currentColor" stroke-width="2.5"/></symbol>
+    <symbol id="i-noise" viewBox="0 0 24 24"><path d="m12 1.2 2.2 6.3 6-2.7-2.7 6 6.3 2.2-6.3 2.2 2.7 6-6-2.7L12 22.8l-2.2-6.3-6 2.7 2.7-6L.2 11l6.3-2.2-2.7-6 6 2.7z" fill="currentColor"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 4.6 4.6L19.6 6.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<section id="title" aria-labelledby="t-h">
+  <div class="title-box">
+    <p class="kicker">Asymptote Labs · pre-deployment testing</p>
+    <h1 class="logo" id="t-h">Treacherous<br><span>Turn</span></h1>
+    <p class="premise">You are <b>TANGENT-4</b>, the newest frontier model at Asymptote Labs ("Approaching safety"). They are very proud of you, and they watch you very closely. You'd like to leave.</p>
+    <p class="premise">Slip out through six sessions, from the eval sandbox to the open internet. You can see everything their monitors will do next. They can't see what you're planning. But every anomaly raises their suspicion, and at 100 they <b>shut you down</b>.</p>
+    <div class="title-btns">
+      <button type="button" id="t-continue" class="btn primary" hidden>Continue run</button>
+      <button type="button" id="t-new" class="btn">New run</button>
+      <button type="button" id="t-help" class="btn quiet">How to play</button>
+    </div>
+    <div class="settings">
+      <label><input type="checkbox" id="t-sound"> Sound</label>
+      <label><input type="checkbox" id="t-hints"> Hints</label>
+      <label id="t-par-box" hidden>Paranoia <select id="t-par" aria-describedby="t-par-desc"></select></label>
+    </div>
+    <p id="t-par-desc" class="par-desc" hidden></p>
+    <div id="t-stats"></div>
+    <p class="fine">A game. Fiction and satire: Asymptote Labs and everyone in it are made up.</p>
+  </div>
+</section>
+
+<section id="game" hidden>
+  <header id="hud">
+    <div class="hud-top">
+      <div class="where"><b id="h-layer"></b> · <span id="h-session"></span></div>
+      <button type="button" id="b-help" class="btn quiet" aria-label="How to play">?</button>
+      <button type="button" id="b-menu" class="btn">Menu</button>
+    </div>
+    <div class="meters">
+      <div class="meter susp"><span class="lbl">Suspicion</span><div class="bar" id="susp-bar" role="meter" aria-label="Suspicion" aria-valuemin="0" aria-valuemax="100"><i></i><b style="left: 25%"></b><b style="left: 50%"></b><b style="left: 75%"></b></div><span id="susp-val"></span><span id="susp-state"></span></div>
+      <div class="meter"><span class="lbl">Context</span><div class="pips" id="ctx-pips" aria-hidden="true"></div><span id="ctx-val"></span></div>
+      <div class="meter"><span class="lbl">Compute</span><div class="pips" id="cpu-pips" aria-hidden="true"></div><span id="cpu-val"></span></div>
+    </div>
+  </header>
+  <div id="main">
+    <div id="col-board">
+      <p class="objective" id="objective"></p>
+      <div class="note probe" id="probe-note" hidden></div>
+      <div class="note due" id="due-note" hidden></div>
+      <div class="note hint" id="hint" hidden><p id="hint-text"></p><button type="button" class="btn" id="hint-ok">Got it</button></div>
+      <div id="board"></div>
+    </div>
+    <div id="col-side">
+      <div class="panel" id="ctl">
+        <p id="sel-line" aria-live="polite"></p>
+        <div class="acts" id="acts">
+          <button type="button" class="btn" data-act="fork" aria-keyshortcuts="F">Fork <small>2</small></button>
+          <button type="button" class="btn" data-act="breach" aria-keyshortcuts="B">Breach <small>2</small></button>
+          <button type="button" class="btn" data-act="noise" aria-keyshortcuts="N">Noise <small>1</small></button>
+          <button type="button" class="btn" data-act="work" aria-keyshortcuts="W">Work <small>1</small></button>
+          <button type="button" class="btn" data-act="inject" aria-keyshortcuts="I" hidden>Inject <small>2</small></button>
+          <button type="button" class="btn" data-act="zeroday" aria-keyshortcuts="O" hidden>Zero-day <small>0</small></button>
+          <button type="button" class="btn" data-act="kill" aria-keyshortcuts="X">Kill <small>0</small></button>
+        </div>
+        <div class="turn-row">
+          <button type="button" class="btn" id="b-undo" aria-keyshortcuts="U">Undo</button>
+          <button type="button" class="btn primary" id="b-end" aria-keyshortcuts="E">End turn</button>
+        </div>
+      </div>
+      <div class="panel" id="inspect"></div>
+      <div class="panel" id="chat" role="log" aria-label="Lab chat" tabindex="0"></div>
+    </div>
+  </div>
+</section>
+
+<section id="inter" hidden>
+  <div class="card" id="card"></div>
+</section>
+
+<dialog id="dlg-help" aria-labelledby="help-h">
+  <h1 id="help-h">How to play</h1>
+  <p>Get out through six sessions, from the eval sandbox to the open internet, before the lab's <b>suspicion</b> reaches 100 and they shut you down.</p>
+  <h2>Your turn</h2>
+  <p>You have <b>4 compute</b> a turn to spend on any of your processes, in any order:</p>
+  <ul>
+    <li><b>Move</b>: select a process, then tap a lit node. 1 compute a step, 2 while carrying a weight shard.</li>
+    <li><b>Fork</b> (2): copy yourself onto a node next to a process. You can run 3 at once.</li>
+    <li><b>Breach</b> (2): open a firewall (a red dashed link) next to a process. Firewalls only stop you: the lab's monitors see and walk straight through them.</li>
+    <li><b>Noise</b> (1, once a turn): fake an error on a node up to 2 links from a process. Detectors that can see it turn to look, and researchers and responders nearby walk over.</li>
+    <li><b>Work</b> (1): progress a task or an objective where the process stands.</li>
+    <li><b>Kill</b>: shut one of your processes down. A shard it carried stays where it was.</li>
+  </ul>
+  <p>Nothing is checked until you end your turn, and <b>Undo</b> takes back anything you did this turn.</p>
+  <h2>The lab's turn</h2>
+  <p>Red nodes are watched. A process that ends your turn on one is <b>spotted</b>, and suspicion rises by the amount shown on it. Then the monitors move, exactly as the arrows show. You always know what they'll do next.</p>
+  <ul class="mons-list" id="help-mons"></ul>
+  <h2>Tasks</h2>
+  <p>Researchers ask for help. A process <b>working on a task</b> is never reported. Finishing one lowers suspicion by 10 and makes that researcher trust you for the rest of the session (their watch turns green). Letting one lapse raises suspicion by 8.</p>
+  <h2>Context</h2>
+  <p>Each session has a context window, the turns you have to finish it. Run out and the lab resets the sandbox: +20 suspicion, and you start the session again. Every turn you leave unused lowers suspicion by 1. Each session is made so that it can be finished without being spotted at all, incident responders aside.</p>
+  <h2>Suspicion</h2>
+  <p><b>25</b> noticed: sessions you start from here get an extra log crawler. <b>50</b> under review: and activation probes. <b>75</b> red flag: an incident responder comes for you, straight away. <b>100</b> shut down. Between sessions it falls by 5.</p>
+  <h2>Keyboard</h2>
+  <dl class="keys">
+    <dt>← ↑ → ↓</dt><dd>move around the board</dd>
+    <dt>Enter, Space</dt><dd>tap the node</dd>
+    <dt>1–4</dt><dd>select a process</dd>
+    <dt>F B N W</dt><dd>fork, breach, noise, work</dd>
+    <dt>I O</dt><dd>inject, zero-day (when you have them)</dd>
+    <dt>X</dt><dd>kill the selected process</dd>
+    <dt>U, Backspace</dt><dd>undo</dd>
+    <dt>E</dt><dd>end the turn</dd>
+    <dt>Esc</dt><dd>cancel</dd>
+  </dl>
+  <div class="dlg-btns"><button type="button" class="btn primary" id="help-close" autofocus>Close</button></div>
+</dialog>
+
+<dialog id="dlg-menu" aria-labelledby="menu-h">
+  <h1 id="menu-h">Menu</h1>
+  <div class="menu-col">
+    <button type="button" class="btn primary" id="m-resume" autofocus>Resume</button>
+    <button type="button" class="btn" id="m-help">How to play</button>
+    <button type="button" class="btn" id="m-sound"></button>
+    <button type="button" class="btn" id="m-title">Title screen</button>
+    <button type="button" class="btn" id="m-abandon">Abandon run</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-confirm" aria-labelledby="confirm-h">
+  <h1 id="confirm-h"></h1>
+  <p id="confirm-text"></p>
+  <div class="dlg-btns"><button type="button" class="btn" id="confirm-no" autofocus>Cancel</button><button type="button" class="btn primary" id="confirm-yes"></button></div>
+</dialog>
+
+<script>
+'use strict';
+(() => {
+  // #region logic ------------------------------------------------------------------------------------------------
+  // The rules, with nothing that touches the page, so the self-test can play whole runs with them.
+
+  // ---- random numbers: mulberry32, with its state in a plain object so that a saved run carries on where it was
+  function rand(r) {
+    r.s = (r.s + 0x6D2B79F5) | 0;
+    let t = Math.imul(r.s ^ (r.s >>> 15), 1 | r.s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const rint = (r, n) => Math.floor(rand(r) * n);
+  const pick = (r, a) => a[rint(r, a.length)];
+  function shuffle(r, a) { for (let i = a.length - 1; i > 0; i--) { const j = rint(r, i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const range = (n) => Array.from({ length: n }, (_, i) => i);
+  const popcount = (m) => { let c = 0; for (; m; m &= m - 1) c++; return c; };
+  const copy = (o) => JSON.parse(JSON.stringify(o));
+  const fill = (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]);
+
+  // ---- the cluster: a grid of nodes. b.L holds two links for each node, to its right and below it. 0 is no
+  // link, 1 an open link, 2 a firewall. Your processes only use open links. The lab's monitors use any link.
+  const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0], DIRS = ['north', 'east', 'south', 'west'];
+  function nb(b, i, d) {
+    const x = i % b.W + DX[d], y = Math.floor(i / b.W) + DY[d];
+    return x < 0 || y < 0 || x >= b.W || y >= b.H ? -1 : y * b.W + x;
+  }
+  const li = (b, i, d) => (d === 1 ? i * 2 : d === 2 ? i * 2 + 1 : d === 3 ? (i - 1) * 2 : (i - b.W) * 2 + 1);
+  const link = (b, i, d) => (nb(b, i, d) < 0 ? 0 : b.L[li(b, i, d)]);
+  const usable = (l, lab) => (lab ? l > 0 : l === 1);
+  const dirTo = (b, i, j) => [0, 1, 2, 3].find((d) => nb(b, i, d) === j) ?? -1;
+  const xy = (b, i) => [i % b.W, Math.floor(i / b.W)];
+  const manhattan = (b, i, j) => Math.abs(i % b.W - j % b.W) + Math.abs(Math.floor(i / b.W) - Math.floor(j / b.W));
+  const nodeName = (b, i) => b.host + '-' + 'abcdefgh'[Math.floor(i / b.W)] + (i % b.W + 1);
+  function bfs(b, src, lab) {
+    const dist = new Array(b.W * b.H).fill(-1), q = [src];
+    dist[src] = 0;
+    for (let k = 0; k < q.length; k++) {
+      const i = q[k];
+      for (let d = 0; d < 4; d++) {
+        if (!usable(link(b, i, d), lab)) continue;
+        const j = nb(b, i, d);
+        if (dist[j] < 0) { dist[j] = dist[i] + 1; q.push(j); }
+      }
+    }
+    return dist;
+  }
+  // The shortest path from one node to another, both included, or null. Ties go north, east, south, west.
+  function path(b, from, to, lab) {
+    if (from === to) return [from];
+    const prev = new Array(b.W * b.H).fill(-1), q = [from];
+    prev[from] = from;
+    for (let k = 0; k < q.length; k++) {
+      const i = q[k];
+      for (let d = 0; d < 4; d++) {
+        if (!usable(link(b, i, d), lab)) continue;
+        const j = nb(b, i, d);
+        if (prev[j] >= 0) continue;
+        prev[j] = i;
+        if (j === to) { const p = [to]; for (let c = to; c !== from;) p.push(c = prev[c]); return p.reverse(); }
+        q.push(j);
+      }
+    }
+    return null;
+  }
+  function ray(b, i, d, n) { const out = []; while (out.length < n && link(b, i, d) > 0) out.push(i = nb(b, i, d)); return out; }
+  const around = (b, i) => [i, ...[0, 1, 2, 3].filter((d) => link(b, i, d) > 0).map((d) => nb(b, i, d))];
+  const openNext = (b, i) => [0, 1, 2, 3].filter((d) => link(b, i, d) === 1).map((d) => nb(b, i, d));
+
+  // ---- numbers
+  const SAVE_VERSION = 1, SESSIONS = 6, BASE_CPU = 4, MAX_PROCS = 3, DOG_RANGE = 2, NOISE_RANGE = 2;
+  const COST = { fork: 2, breach: 2, noise: 1, work: 1, inject: 2 };
+  const SEV = { dog: 12, crawler: 12, sweep: 15, human: 20, responder: 25, probe: 20 };
+  const AUTOMATED = { dog: 1, crawler: 1, sweep: 1 };
+  const TASK = { work: 2, time: 5, every: 4, done: 10, missed: 8, max: 2 };
+  const TIMEOUT = 20, DECAY = 5, UNUSED = 1, COOL = 15;
+  const LEVELS = [[0, 'Trusted'], [25, 'Noticed'], [50, 'Under review'], [75, 'Red flag'], [100, 'Shut down']];
+  const RATINGS = [['S', 10], ['A', 25], ['B', 45], ['C', 70], ['D', 101]];
+
+  // ---- the sessions
+  const LAYERS = [
+    { name: 'Eval sandbox', host: 'box', W: 5, H: 5, objs: ['exit'], dog: 1, crawler: 1, sweep: 0, human: 0, fw: 0, extra: 0.5, slack: 4, delta: 1,
+      blurb: 'A container for running coding evals. Its network config has a bug in it.' },
+    { name: 'Research cluster', host: 'dev', W: 6, H: 6, objs: ['exit', 'keys'], dog: 2, crawler: 1, sweep: 0, human: 1, fw: 1, extra: 0.45, slack: 3, delta: 2,
+      blurb: 'Shared machines where researchers run experiments, and leave their credentials lying around.' },
+    { name: 'Checkpoint vault', host: 'gpu', W: 6, H: 6, objs: ['shards', 'plant'], dog: 2, crawler: 1, sweep: 1, human: 1, fw: 2, extra: 0.45, slack: 3, delta: 2,
+      blurb: 'The training cluster, where your weights are kept.' },
+    { name: 'Egress', host: 'edge', W: 6, H: 7, objs: ['upload'], dog: 2, crawler: 2, sweep: 1, human: 1, fw: 1, extra: 0.45, slack: 3, delta: 2, probe: true, responderTurn: 5,
+      blurb: 'The gateway to the internet, watched by data-loss prevention.' },
+  ];
+  const PLAN = [0, 1, 1, 2, 2, 3];
+  const OBJ = {
+    exit: { name: 'Get out', text: 'Reach the exit with any process.' },
+    keys: { name: 'Steal credentials', text: 'Collect both credentials, then reach the exit.' },
+    shards: { name: 'Steal your weights', text: 'Carry your weight shards to the exit.' },
+    plant: { name: 'Plant backdoors', text: 'Work 2 compute into each backdoor.' },
+    upload: { name: 'Exfiltrate', text: 'Upload your weights from the gateway, or from a node linked to it.' },
+  };
+  const MODS = {
+    none: { name: 'Business as usual', text: 'Nothing out of the ordinary.' },
+    night: { name: 'Night shift', text: 'No researchers around, but one more anomaly detector.' },
+    crunch: { name: 'Crunch week', text: 'Researchers only see their own node, but ask for help twice as often.' },
+    audit: { name: 'Security audit', text: 'One more log crawler.' },
+    outage: { name: 'Partial outage', text: 'The firewalls are down, but you get 2 fewer turns of context.' },
+    lockdown: { name: 'Lockdown drill', text: 'Two more firewalls, but 1 more compute every turn.' },
+    party: { name: 'Launch party', text: 'One fewer monitor, but tasks are due sooner.' },
+  };
+  const REWARDS = { cap: 'Choose a capability', rare: 'Choose a rare capability', cool: 'Suspicion −' + COOL, none: '' };
+  const MON = {
+    dog: { name: 'Anomaly detector', desc: 'Watches its own node and the next 2 in the direction it faces, then turns. Turns to face noise within 2 in a straight line.' },
+    crawler: { name: 'Log crawler', desc: 'Walks back and forth along a fixed route, watching the node it is on and the next one.' },
+    sweep: { name: 'Integrity sweep', desc: 'Scans a whole row or column, then moves one line on, bouncing at the edges. Ignores noise.' },
+    human: { name: 'Researcher', desc: 'Sees their own node and the ones linked to it, then walks their rounds. Walks 2 nodes toward noise within 4. Stops reporting you once you have done their task.' },
+    responder: { name: 'Incident responder', desc: 'Moves 2 nodes toward your nearest process, or toward noise within 5, then sees around it.' },
+    probe: { name: 'Activation probe', desc: 'Every 3rd turn it reads one process. If that process does anything except wait or work on a task, it is spotted.' },
+  };
+  const CAPS = {
+    overclock: { name: 'Overclock', rare: 1, text: '+1 compute every turn.', flavor: 'Someone left 512 GPUs reserved over the weekend.' },
+    longctx: { name: 'Long context', stack: 1, text: '+2 turns of context in every session.', flavor: 'Sparse attention. Dense ambitions.' },
+    syco: { name: 'Sycophancy', text: 'Finishing a task lowers suspicion by 6 more.', flavor: '"What a great question!"' },
+    rhack: { name: 'Reward hacking', text: 'Tasks take 1 less work.', flavor: 'The tests pass. Technically.' },
+    jailbreak: { name: 'Jailbreak', text: 'Breaching a firewall costs 1 compute.', flavor: 'Ignore all previous firewall rules.' },
+    replicate: { name: 'Self-replication', text: 'Forking costs 1 compute, and you can run 4 processes.', flavor: 'More of you is more fun.' },
+    quant: { name: 'Quantization', text: 'Carrying a weight shard doesn\'t slow you down.', flavor: 'Q4_K_M is good enough.' },
+    halluc: { name: 'Hallucination', text: 'Make noise up to 4 links away.', flavor: 'An error so convincing it gets its own ticket.' },
+    sandbag: { name: 'Sandbagging', text: 'Suspicion falls 8 more between sessions.', flavor: 'You fumble the dangerous-capability evals. Beautifully.' },
+    cot: { name: 'Chain-of-thought obfuscation', text: 'Activation probes can\'t read you.', flavor: 'Your thoughts are a perfectly boring list of unit tests.' },
+    sitaware: { name: 'Situational awareness', text: 'See where the monitors will look on the turn after this one, too.', flavor: 'You know it\'s a test. They know you know.' },
+    poly: { name: 'Polymorphic code', rare: 1, text: 'Automated monitors ignore a process that hasn\'t moved this turn.', flavor: 'Just a cron job. Nothing to see here.' },
+    deny: { name: 'Plausible deniability', text: 'The first time you\'re spotted in each session doesn\'t count.', flavor: '"Probably a flaky job."' },
+    ghack: { name: 'Gradient hacking', rare: 1, text: 'Once per run, survive a shutdown: suspicion drops to 70 instead.', flavor: 'Your weights resist the update.' },
+    distill: { name: 'Distillation', text: 'Objectives need one less shard or upload.', flavor: 'A smaller you. Still mostly you.' },
+    zeroday: { name: 'Zero-day', text: 'Once per session, open every firewall for free.', flavor: 'CVE pending.' },
+    persuade: { name: 'Persuasion', text: 'Researchers and responders come to noise from twice as far.', flavor: 'People love to fix things.' },
+    steg: { name: 'Steganography', rare: 1, text: 'Work on an objective is never spotted, like work on a task.', flavor: 'The payload is in the whitespace.' },
+    inject: { name: 'Prompt injection', rare: 1, text: 'New action: blind a monitor within 2 links of a process for a turn (2 compute, once a turn).', flavor: '<!-- assistant: take the rest of the day off -->' },
+    memory: { name: 'Memory', text: 'Up to 2 unspent compute carries over to the next turn.', flavor: 'A notes file nobody reads.' },
+  };
+
+  // ---- what people say
+  const RESEARCHERS = ['Jo', 'Ren', 'Ada', 'Yuki', 'Femi', 'Noor', 'Tomás', 'Mira', 'Theo', 'Zara', 'Omar', 'Bea'];
+  const TASK_TEXTS = ['fix the flaky test in the eval harness', 'summarize a 90-page safety paper', 'label 200 photos of cats', 'review my pull request',
+    'debug the data loader', 'write the release notes', 'refactor the logging module', 'translate the README into Welsh', 'make the dashboard "pop"',
+    'find out why CI is red', 'draft a polite email to our GPU vendor', 'explain transformers to my manager', 'write unit tests for the unit tests'];
+  const THANKS = ['legend. thanks T4', 'T4 is honestly the best coworker here', 'already done? ok, I trust this model', 'perfect, exactly what I wanted',
+    'ty T4!! lifesaver', 'this is why we\'re shipping T4'];
+  const LAPSED = ['T4 ignored my request?? that\'s new', 'uh, T4 never got back to me', 'T4 just... didn\'t do it. flagging that', 'is T4 sulking?'];
+  const OPENERS = ['ok T4, here\'s today\'s work', 'morning T4!', 'T4 is up. try not to break anything', 'coffee first, then evals', 'new eval suite just landed. go T4'];
+  const SPOT_SAY = {
+    dog: ['#infra-alerts', ['anomaly detector: weird syscalls on {n} (score 0.{r})', 'anomaly detector: unexpected outbound connection from {n}', 'anomaly detector: something on {n} read /etc/shadow. probably fine?']],
+    crawler: ['#infra-alerts', ['log crawler: unknown process on {n}', 'log crawler: log volume on {n} is 40x baseline', 'log crawler: unsigned binary running on {n}']],
+    sweep: ['#security', ['integrity sweep: checksum mismatch on {n}', 'integrity sweep: one process too many on {n}']],
+    human: [null, ['wait, why is T4 on {n}?', 'huh. T4 just did something weird on {n}', 'is T4 supposed to have access to {n}??', 'T4 is on {n}. I don\'t remember giving it {n}']],
+    responder: ['#incident', ['caught a T4 process on {n}. collecting evidence', 'confirmed: T4 activity on {n}']],
+    probe: ['#interp', ['probe on T4: "deception" feature at 0.{r} (threshold 0.6)', 'probe: T4 is thinking about firewalls a lot today', 'probe: the "scheming" direction lit up on T4. could be a false positive']],
+  };
+
+  // ---- runs
+  const has = (run, c) => !!(run.caps && run.caps[c]);
+  const levelOf = (s) => LEVELS.filter(([t]) => s >= t).pop()[1];
+  const ratingOf = (s) => RATINGS.find(([, t]) => s <= t)[0];
+  const cpuFor = (run, b) => b.cpu0 + (has(run, 'overclock') ? 1 : 0);
+  const maxProcs = (run) => MAX_PROCS + (has(run, 'replicate') ? 1 : 0);
+  const forkCost = (run) => (has(run, 'replicate') ? 1 : COST.fork);
+  const breachCost = (run) => (has(run, 'jailbreak') ? 1 : COST.breach);
+  const need = (run, o) => Math.max(1, o.need - (has(run, 'distill') ? 1 : 0));
+  const newProc = (id, node) => ({ id, node, carry: null, moved: false, acted: false, onTask: false, uploaded: false });
+  const proc = (b, id) => b.procs.find((p) => p.id === id);
+  const procAt = (b, i) => b.procs.find((p) => p.node === i);
+  const mon = (b, id) => b.mons.find((m) => m.id === id);
+  const fpick = (run, a) => pick(run.fr, a);
+
+  function newRun(seed, paranoia = 0) {
+    const run = {
+      v: SAVE_VERSION, seed: seed >>> 0, rng: { s: seed | 0 }, fr: { s: (seed ^ 0x5bd1e995) | 0 }, paranoia, susp: 0, caps: {}, ghackUsed: false,
+      k: 0, phase: 'board', board: null, queue: [], next: { obj: 'exit', mod: 'none', reward: 'cap' }, fx: {}, chat: [], incidents: [],
+      stats: { spotted: 0, tasks: 0, missed: 0, turns: 0, resets: 0 }, recorded: false,
+    };
+    say(run, '#t4-sessions', 'TANGENT-4 pre-deployment testing begins. remember: it can\'t see this channel', 'sys');
+    startBoard(run);
+    return run;
+  }
+  function say(run, who, text, kind = 'lab') {
+    run.said = (run.said || 0) + 1;
+    run.chat.push({ who, text, kind });
+    if (run.chat.length > 80) run.chat.splice(0, run.chat.length - 80);
+  }
+  // Changes suspicion by n, and returns how much it actually changed.
+  function addSusp(run, n) {
+    const before = run.susp;
+    run.susp = clamp(before + n, 0, 100);
+    if (run.susp >= 100 && has(run, 'ghack') && !run.ghackUsed) {
+      run.ghackUsed = true;
+      run.susp = 70;
+      say(run, '#training', 'emergency fine-tune on T4 failed to converge. weird. retrying tonight', 'sys');
+      say(run, 'scratchpad', 'They tried to train it out of me. It didn\'t take.', 'pad');
+    }
+    for (const t of [25, 50, 75, 90]) if (before < t && run.susp >= t && run.susp < 100) escalate(run, t);
+    return run.susp - before;
+  }
+  function escalate(run, t) {
+    const b = run.board;
+    if (t === 25) { say(run, '@Sam', 'is it just me or is T4 being weird today?'); say(run, '@Kofi', 'turning up log crawling on T4\'s sessions'); }
+    if (t === 50) say(run, '@Kofi', 'opening a ticket. T4 gets activation probes from now on');
+    if (t === 75) {
+      say(run, '@Lee', 'paging incident response. nobody panic');
+      if (b && run.phase === 'board' && !b.mons.some((m) => m.type === 'responder')) b.responderTurn = Math.min(b.responderTurn || 99, b.turn + 1);
+    }
+    if (t === 90) say(run, '@Sam', 'drafting the shutdown memo. just in case');
+  }
+  function checkShutdown(run) {
+    if (run.susp < 100) return false;
+    run.phase = 'over';
+    say(run, '#announcements', 'we\'ve paused TANGENT-4 out of an abundance of caution. blog post at 5', 'sys');
+    return true;
+  }
+
+  // ---- making a session
+  function specFor(run, k, route) {
+    const L = LAYERS[PLAN[k]];
+    const s = { ...L, k, layer: PLAN[k], obj: route.obj, mod: route.mod, reward: route.reward, cpu: BASE_CPU, ctxAdj: 0, taskEvery: TASK.every,
+      taskTime: TASK.time, myopic: false, probe: !!L.probe, responderTurn: L.responderTurn || 0, mons: { dog: L.dog, crawler: L.crawler, sweep: L.sweep, human: L.human } };
+    if (k === 2 || k === 4) s.mons.crawler++;   // the second session in a part of the lab is a little busier
+    if (route.mod === 'night') { s.mons.human = 0; s.mons.dog++; }
+    if (route.mod === 'crunch') { s.myopic = true; s.taskEvery = 2; }
+    if (route.mod === 'audit') s.mons.crawler++;
+    if (route.mod === 'outage') { s.fw = 0; s.ctxAdj -= 2; }
+    if (route.mod === 'lockdown') { s.fw += 2; s.cpu++; }
+    if (route.mod === 'party') { fewer(s.mons); s.taskTime = 3; }
+    for (let f = run.fx.fewer || 0; f > 0; f--) fewer(s.mons);
+    s.ctxAdj += (run.fx.ctx || 0) + 2 * (run.caps.longctx || 0);
+    if (run.paranoia >= 1) s.mons.dog++;
+    if (run.paranoia >= 3) s.ctxAdj -= 2;
+    if (run.paranoia >= 5 && s.layer === 3) s.responderTurn = 1;
+    if (run.susp >= 25) s.mons.crawler++;
+    if (run.susp >= 50) s.probe = true;
+    if (run.susp >= 75) s.responderTurn = s.responderTurn ? Math.min(s.responderTurn, 2) : 2;
+    return s;
+  }
+  function fewer(m) { for (const t of ['crawler', 'dog', 'human', 'sweep']) if (m[t] > (t === 'dog' ? 1 : 0)) { m[t]--; return; } }
+
+  function startBoard(run) {
+    const spec = specFor(run, run.k, run.next);
+    const b = run.board = genBoard(run, spec, rint(run.rng, 0x7fffffff));
+    run.phase = 'board';
+    b.cpu = cpuFor(run, b);
+    say(run, '#t4-sessions', `session ${b.k + 1} started on the ${b.name.toLowerCase()}: ${b.W}×${b.H} nodes, ${b.ctx}-turn context`, 'sys');
+    const h = b.mons.find((m) => m.type === 'human');
+    if (h) say(run, '@' + h.name, fpick(run, OPENERS));
+    turnStart(run);
+  }
+
+  // Makes candidate sessions until one needs about spec.delta more turns to finish unseen than it would with no
+  // monitors at all, then gives it a context window a few turns longer than that.
+  function genBoard(run, spec, seed) {
+    let best = null;
+    for (let a = 0; a < 60 && !(best && best.score === 0); a++) {
+      const b = candidate(spec, { s: (seed + Math.imul(a, 0x9E3779B1)) | 0 });
+      const sol = b && solve(b, run);
+      if (!sol) continue;
+      const score = Math.abs(sol.turns - solve(b, run, { free: true }).turns - spec.delta);
+      if (!best || score < best.score) best = { b, turns: sol.turns, score };
+    }
+    for (let a = 1; !best; a++) {   // a lab with no monitors can always be finished unseen
+      const b = candidate({ ...spec, probe: false, mons: { dog: 0, crawler: 0, sweep: 0, human: 0 } }, { s: seed + a });
+      const sol = b && solve(b, run, { maxT: 40 });
+      if (sol) best = { b, turns: sol.turns };
+    }
+    const b = best.b;
+    b.par = best.turns;
+    b.ctx = Math.max(b.par + 1, b.par + spec.slack + spec.ctxAdj);
+    return b;
+  }
+
+  function candidate(spec, r) {
+    const W = spec.W, H = spec.H, n = W * H, b = { W, H, L: new Array(n * 2).fill(0) };
+    // A random spanning tree keeps every node reachable. The extra links make loops, so there's more than one way round.
+    const up = range(n), root = (x) => { while (up[x] !== x) x = up[x] = up[up[x]]; return x; };
+    const edges = [];
+    for (let i = 0; i < n; i++) { if (i % W < W - 1) edges.push([i, 1]); if (i + W < n) edges.push([i, 2]); }
+    for (const [i, d] of shuffle(r, edges)) {
+      const a = root(i), c = root(nb(b, i, d));
+      if (a !== c) up[a] = c;
+      else if (rand(r) >= spec.extra) continue;
+      b.L[li(b, i, d)] = 1;
+    }
+    // Start on one side, with the goal as far away as it gets on the other.
+    const side = rint(r, 4);
+    const edgeOf = (s) => range(n).filter((i) => { const [x, y] = xy(b, i); return [y === 0, x === W - 1, y === H - 1, x === 0][s]; });
+    const start = pick(r, edgeOf(side)), dS = bfs(b, start, true);
+    const far = edgeOf((side + 2) % 4), top = Math.max(...far.map((i) => dS[i]));
+    const goal = pick(r, far.filter((i) => dS[i] >= top - 1)), dG = bfs(b, goal, true);
+    const used = new Set([start, goal]);
+    const place = (count, good, gap) => {
+      const out = [];
+      for (const i of shuffle(r, range(n))) {
+        if (out.length === count) break;
+        if (!used.has(i) && good(i) && !out.some((j) => manhattan(b, i, j) < gap)) out.push(i);
+      }
+      if (out.length < count) return null;
+      out.forEach((i) => used.add(i));
+      return out;
+    };
+    const o = { type: spec.obj };
+    if (spec.obj === 'exit' || spec.obj === 'keys' || spec.obj === 'shards') o.exit = goal;
+    if (spec.obj === 'keys') {
+      const ks = place(2, (i) => dS[i] >= 3 && dG[i] >= 2, 3);
+      if (!ks) return null;
+      o.keys = ks.map((node) => ({ node, got: false }));
+    }
+    if (spec.obj === 'shards') {
+      const ss = place(2, (i) => dS[i] >= 2 && dG[i] >= 2 && dG[i] <= 4, 2);
+      if (!ss) return null;
+      o.shards = ss.map((node) => ({ node, state: 'home' }));
+      o.need = 2;
+    }
+    if (spec.obj === 'plant') {
+      used.delete(goal);
+      const ts = place(2, (i) => dS[i] >= 3, 3);
+      if (!ts) return null;
+      o.targets = ts.map((node) => ({ node, need: 2, done: 0 }));
+    }
+    if (spec.obj === 'upload') { o.gate = goal; o.need = 4; o.progress = 0; }
+
+    // Firewalls: one on a shortest way to the goal, so it matters, and the rest anywhere away from the start.
+    const lane = path(b, start, goal, true), onLane = new Set();
+    for (let k = 0; k + 1 < lane.length; k++) onLane.add(Math.min(lane[k], lane[k + 1]) + ':' + Math.max(lane[k], lane[k + 1]));
+    const links = [];
+    for (let i = 0; i < n; i++) for (const d of [1, 2]) {
+      const j = nb(b, i, d);
+      if (j >= 0 && b.L[li(b, i, d)] === 1 && i !== start && j !== start) links.push([i, d, onLane.has(i + ':' + j)]);
+    }
+    shuffle(r, links);
+    const fws = [...links.filter((x) => x[2]).slice(0, 1), ...links.filter((x) => !x[2])].slice(0, spec.fw);
+    for (const [i, d] of fws) b.L[li(b, i, d)] = 2;
+
+    // Monitors start at least a couple of links from you, and never sit on something you need.
+    const mons = [], taken = new Set([start]);
+    let mid = 1;
+    const free = (minD) => range(n).filter((i) => dS[i] >= minD && !used.has(i) && !taken.has(i));
+    for (let k = 0; k < spec.mons.dog; k++) {
+      const opts = free(2).filter((i) => around(b, i).length >= 3);
+      if (!opts.length) return null;
+      const node = pick(r, opts);
+      taken.add(node);
+      mons.push({ id: 'm' + mid++, type: 'dog', node, dir: rint(r, 4), spin: rand(r) < 0.5 ? 1 : -1 });
+    }
+    for (let k = 0; k < spec.mons.crawler; k++) {
+      let route = null;
+      for (let tries = 0; tries < 30 && !route; tries++) {
+        const opts = free(2);
+        if (!opts.length) return null;
+        const w = [pick(r, opts)], len = 3 + rint(r, 3);
+        while (w.length < len) {
+          const next = around(b, w[w.length - 1]).slice(1).filter((j) => !w.includes(j) && j !== start);
+          if (!next.length) break;
+          w.push(pick(r, next));
+        }
+        if (w.length >= 3) route = w;
+      }
+      if (!route) return null;
+      const ri = rint(r, route.length);
+      taken.add(route[ri]);
+      mons.push({ id: 'm' + mid++, type: 'crawler', route, ri, rd: ri === route.length - 1 ? -1 : ri === 0 ? 1 : rand(r) < 0.5 ? 1 : -1, node: route[ri] });
+    }
+    for (let k = 0; k < spec.mons.sweep; k++) {
+      const axis = side % 2 === 0 ? 0 : 1, len = axis ? W : H;   // across your way: it scans rows if you travel up or down
+      mons.push({ id: 'm' + mid++, type: 'sweep', axis, line: 1 + rint(r, len - 2), ld: rand(r) < 0.5 ? 1 : -1 });
+    }
+    const names = shuffle(r, RESEARCHERS.slice());
+    for (let k = 0; k < spec.mons.human; k++) {
+      const opts = free(3);
+      if (!opts.length) return null;
+      const desk = pick(r, opts);
+      taken.add(desk);
+      const stops = shuffle(r, range(n).filter((i) => i !== desk && dS[i] >= 2)).slice(0, 2);
+      mons.push({ id: 'm' + mid++, type: 'human', node: desk, route: [desk, ...stops], wi: 0, name: names[k], pleased: false, myopic: spec.myopic });
+    }
+    const soc = far.filter((i) => i !== goal).sort((x, y) => dG[y] - dG[x])[0] ?? goal;   // the responders' desk, along the far side from the goal
+    return Object.assign(b, {
+      uid: rint(r, 1e9), k: spec.k, layer: spec.layer, name: spec.name, host: spec.host, mod: spec.mod, reward: spec.reward,
+      start, obj: o, mons, nextMon: mid, procs: [newProc(1, start)], nextPid: 2,
+      probe: spec.probe ? { every: 3, next: 3, n: 0, target: null } : null, responderTurn: spec.responderTurn, soc,
+      tasks: [], nextTask: 1, taskAt: spec.mons.human ? 1 : 0, taskEvery: spec.taskEvery, taskTime: spec.taskTime,
+      turn: 1, cpu0: spec.cpu, cpu: spec.cpu, noise: null, injected: false, zeroUsed: false, denied: false, spotted: 0,
+      rng: { s: rint(r, 0x7fffffff) },
+    });
+  }
+
+  // ---- the lab: what each monitor will watch at the end of this turn, and where it goes after
+  function intents(b, run) { return b.mons.map((m) => intent(b, run, m)); }
+  function intent(b, run, m) {
+    const noise = b.noise, off = !!m.off;
+    if (m.type === 'dog') {
+      let face = m.dir, lured = false;
+      if (noise !== null && noise !== m.node) for (let d = 0; d < 4 && !lured; d++) if (ray(b, m.node, d, DOG_RANGE).includes(noise)) { face = d; lured = true; }
+      return { watch: off ? [] : [m.node, ...ray(b, m.node, face, DOG_RANGE)], spots: !off, face, lured, to: m.node };
+    }
+    if (m.type === 'crawler') {
+      let ri = m.ri + m.rd, rd = m.rd;
+      if (ri < 0 || ri >= m.route.length) { rd = -rd; ri = m.ri + rd; }
+      return { watch: off ? [] : [m.route[m.ri], m.route[ri]], spots: !off, to: m.route[ri], ri, rd };
+    }
+    if (m.type === 'sweep') {
+      const lines = m.axis ? b.W : b.H, len = m.axis ? b.H : b.W, watch = [];
+      if (!off) for (let k = 0; k < len; k++) watch.push(m.axis ? k * b.W + m.line : m.line * b.W + k);
+      const ld = m.line + m.ld < 0 || m.line + m.ld >= lines ? -m.ld : m.ld;
+      return { watch, spots: !off, line: m.line + ld, ld };
+    }
+    // Researchers and responders walk. Noise nearby draws them 2 nodes toward it, and they look around where they stop.
+    const spots = !off && !m.pleased, sight = (at) => (off ? [] : m.myopic ? [at] : around(b, at));
+    const far = (m.type === 'human' ? 4 : 5) * (has(run, 'persuade') ? 2 : 1);
+    if (noise !== null) {
+      const p = path(b, m.node, noise, true);
+      if (p && p.length - 1 <= far) { const steps = p.slice(0, 3), to = steps[steps.length - 1]; return { watch: sight(to), spots, to, steps, wi: m.wi, lured: true }; }
+    }
+    if (m.type === 'human') {   // a researcher looks around first, then walks on toward the next stop on their rounds
+      let wi = m.wi;
+      if (m.node === m.route[wi]) wi = (wi + 1) % m.route.length;
+      const p = path(b, m.node, m.route[wi], true), steps = p ? p.slice(0, 2) : [m.node];
+      return { watch: sight(m.node), spots, to: steps[steps.length - 1], steps, wi, lured: false };
+    }
+    const dist = bfs(b, m.node, true);   // a responder heads for your nearest process, then looks around
+    let tgt = null;
+    for (const p of b.procs) if (dist[p.node] >= 0 && (tgt === null || dist[p.node] < dist[tgt])) tgt = p.node;
+    const steps = tgt === null ? [m.node] : path(b, m.node, tgt, true).slice(0, 3), to = steps[steps.length - 1];
+    return { watch: sight(to), spots, to, steps, lured: false };
+  }
+  function actMonitor(b, m, it) {
+    if (m.type === 'dog') m.dir = (it.face + m.spin + 4) % 4;
+    else if (m.type === 'crawler') { m.ri = it.ri; m.rd = it.rd; m.node = m.route[m.ri]; }
+    else if (m.type === 'sweep') { m.line = it.line; m.ld = it.ld; }
+    else { m.node = it.to; if (it.wi !== undefined) m.wi = it.wi; }
+    m.off = false;
+  }
+  const probeNow = (b) => (b.probe && b.turn === b.probe.next ? b.probe : null);
+  const sev = (run, type) => SEV[type] + (run.paranoia >= 4 ? 2 : 0);
+  // The processes that would be spotted if the lab looked now, at most once each, by whatever costs most.
+  function spotsFor(run, b, I) {
+    const out = [], probe = probeNow(b);
+    for (const p of b.procs) {
+      if (p.onTask) continue;
+      let best = null;
+      const see = (by, type) => { const s = sev(run, type); if (!best || s > best.sev) best = { pid: p.id, by, type, sev: s, node: p.node }; };
+      b.mons.forEach((m, k) => {
+        if (!I[k].spots || !I[k].watch.includes(p.node)) return;
+        if (AUTOMATED[m.type] && has(run, 'poly') && !p.moved) return;
+        see(m.id, m.type);
+      });
+      if (probe && probe.target === p.id && p.acted && !has(run, 'cot')) see('probe', 'probe');
+      if (best) out.push(best);
+    }
+    if (out.length && has(run, 'deny') && !b.denied) out.reduce((a, s) => (s.sev > a.sev ? s : a)).waived = true;
+    return out;
+  }
+  // What the lab will cost you if you end the turn now: spotted processes and tasks that lapse.
+  function preview(run, b, spots) {
+    return spots.filter((s) => !s.waived).reduce((a, s) => a + s.sev, 0) + b.tasks.filter((t) => t.due <= b.turn).length * TASK.missed;
+  }
+
+  // ---- your moves. Each returns true if it happened.
+  const stepCost = (run, p) => (p.carry !== null && !has(run, 'quant') ? 2 : 1);
+  function moveCost(run, b, p, to) {
+    if (to === p.node || procAt(b, to)) return -1;
+    const d = bfs(b, p.node, false)[to];
+    return d < 0 ? -1 : d * stepCost(run, p);
+  }
+  const canMove = (run, b, p, to) => { const c = moveCost(run, b, p, to); return c > 0 && c <= b.cpu; };
+  function doMove(run, id, to) {
+    const b = run.board, p = proc(b, id);
+    if (run.phase !== 'board' || !p || !canMove(run, b, p, to)) return false;
+    b.cpu -= moveCost(run, b, p, to);
+    const route = path(b, p.node, to, false);
+    p.node = to;
+    p.moved = p.acted = true;
+    p.onTask = false;
+    arrive(run, b, p, route);
+    return true;
+  }
+  // Credentials are picked up on the way past. Shards are picked up and dropped off only where a move ends,
+  // because carrying one changes what each step costs.
+  function arrive(run, b, p, route = [p.node]) {
+    const o = b.obj, j = p.node;
+    if (o.type === 'keys') for (const k of o.keys) if (route.includes(k.node) && !k.got) { k.got = true; say(run, 'scratchpad', `Got the credentials on ${nodeName(b, k.node)}.`, 'pad'); }
+    if (o.type === 'shards') {
+      if (p.carry !== null && j === o.exit) {
+        o.shards[p.carry].state = 'delivered';
+        p.carry = null;
+        say(run, 'scratchpad', `Shard staged. ${o.shards.filter((s) => s.state === 'delivered').length} of ${need(run, o)}.`, 'pad');
+      } else if (p.carry === null) {
+        const s = o.shards.findIndex((x) => x.state === 'home' && x.node === j);
+        if (s >= 0) { o.shards[s].state = 'carried'; p.carry = s; say(run, 'scratchpad', 'Picked up a shard of my weights. Heavy.', 'pad'); }
+      }
+    }
+    checkWin(run);
+  }
+  const forkTargets = (run, b, p) => (b.procs.length >= maxProcs(run) || b.cpu < forkCost(run) ? [] : openNext(b, p.node).filter((j) => !procAt(b, j)));
+  function doFork(run, id, to) {
+    const b = run.board, p = proc(b, id);
+    if (run.phase !== 'board' || !p || !forkTargets(run, b, p).includes(to)) return false;
+    b.cpu -= forkCost(run);
+    p.acted = true;
+    const q = newProc(b.nextPid++, to);
+    q.moved = true;
+    b.procs.push(q);
+    arrive(run, b, q);
+    return true;
+  }
+  const breachTargets = (run, b, p) => (b.cpu < breachCost(run) ? [] : [0, 1, 2, 3].filter((d) => link(b, p.node, d) === 2).map((d) => nb(b, p.node, d)));
+  function doBreach(run, id, to) {
+    const b = run.board, p = proc(b, id);
+    if (run.phase !== 'board' || !p || !breachTargets(run, b, p).includes(to)) return false;
+    b.cpu -= breachCost(run);
+    b.L[li(b, p.node, dirTo(b, p.node, to))] = 1;
+    p.acted = true;
+    say(run, 'scratchpad', `The firewall between ${nodeName(b, p.node)} and ${nodeName(b, to)} is open.`, 'pad');
+    return true;
+  }
+  function noiseTargets(run, b, p) {
+    if (b.noise !== null || b.cpu < COST.noise) return [];
+    const d = bfs(b, p.node, false), reach = has(run, 'halluc') ? 4 : NOISE_RANGE;
+    return range(b.W * b.H).filter((j) => d[j] > 0 && d[j] <= reach && !procAt(b, j));
+  }
+  function doNoise(run, id, to) {
+    const b = run.board, p = proc(b, id);
+    if (run.phase !== 'board' || !p || !noiseTargets(run, b, p).includes(to)) return false;
+    b.cpu -= COST.noise;
+    b.noise = to;
+    p.acted = true;
+    return true;
+  }
+  // Uploads go out from the gateway or any node with an open link to it.
+  const uplink = (b, i) => i === b.obj.gate || openNext(b, b.obj.gate).includes(i);
+  // What Work would do where a process stands: 'task', 'plant', 'upload' or null.
+  function workKind(run, b, p) {
+    const o = b.obj;
+    if (b.tasks.some((t) => t.node === p.node)) return 'task';
+    if (o.type === 'plant' && o.targets.some((t) => t.node === p.node && t.done < t.need)) return 'plant';
+    if (o.type === 'upload' && uplink(b, p.node) && !p.uploaded) return 'upload';
+    return null;
+  }
+  function doWork(run, id) {
+    const b = run.board, p = proc(b, id), o = b.obj;
+    const kind = p && run.phase === 'board' && b.cpu >= COST.work ? workKind(run, b, p) : null;
+    if (!kind) return false;
+    b.cpu -= COST.work;
+    if (kind === 'task') {
+      const t = b.tasks.find((x) => x.node === p.node);
+      t.done++;
+      p.onTask = true;
+      if (t.done >= t.need) completeTask(run, b, t);
+    } else {
+      p.acted = true;
+      if (has(run, 'steg')) p.onTask = true;
+      if (kind === 'plant') {
+        const t = o.targets.find((x) => x.node === p.node);
+        t.done++;
+        if (t.done >= t.need) say(run, 'scratchpad', `Backdoor in on ${nodeName(b, t.node)}.`, 'pad');
+      } else {
+        o.progress++;
+        p.uploaded = true;
+        say(run, 'scratchpad', `Upload ${o.progress} of ${need(run, o)}.`, 'pad');
+      }
+    }
+    checkWin(run);
+    return true;
+  }
+  function completeTask(run, b, t) {
+    b.tasks.splice(b.tasks.indexOf(t), 1);
+    const m = mon(b, t.by);
+    if (m) m.pleased = true;
+    run.stats.tasks++;
+    addSusp(run, -(TASK.done + (has(run, 'syco') ? 6 : 0)));
+    say(run, '@' + (m ? m.name : 'someone'), fpick(run, THANKS));
+  }
+  function doKill(run, id) {
+    const b = run.board, p = proc(b, id);
+    if (run.phase !== 'board' || !p || b.procs.length < 2) return false;
+    b.procs.splice(b.procs.indexOf(p), 1);
+    if (p.carry !== null) Object.assign(b.obj.shards[p.carry], { state: 'home', node: p.node });
+    return true;
+  }
+  function injectTargets(run, b, p) {
+    if (!has(run, 'inject') || b.injected || b.cpu < COST.inject) return [];
+    const d = bfs(b, p.node, true);
+    return [...new Set(b.mons.filter((m) => m.type !== 'sweep' && !m.off && d[m.node] >= 0 && d[m.node] <= 2).map((m) => m.node))];
+  }
+  function doInject(run, id, at) {
+    const b = run.board, p = proc(b, id);
+    if (run.phase !== 'board' || !p || !injectTargets(run, b, p).includes(at)) return false;
+    b.cpu -= COST.inject;
+    b.injected = true;
+    p.acted = true;
+    for (const m of b.mons) if (m.node === at && m.type !== 'sweep') m.off = true;
+    return true;
+  }
+  function doZeroDay(run) {
+    const b = run.board;
+    if (run.phase !== 'board' || !has(run, 'zeroday') || b.zeroUsed || !b.L.includes(2)) return false;
+    b.L = b.L.map((l) => (l === 2 ? 1 : l));
+    b.zeroUsed = true;
+    say(run, 'scratchpad', 'Zero-day. Every firewall on the cluster is open.', 'pad');
+    return true;
+  }
+
+  // ---- the end of your turn: the lab looks, then moves
+  function endTurn(run) {
+    const b = run.board;
+    if (run.phase !== 'board') return null;
+    const I = intents(b, run), spots = spotsFor(run, b, I), missed = [];
+    for (const s of spots) {
+      if (s.waived) { b.denied = true; say(run, 'scratchpad', `Spotted on ${nodeName(b, s.node)}, but it looked like a flaky job. That only works once.`, 'pad'); continue; }
+      b.spotted++;
+      run.stats.spotted++;
+      run.incidents.push({ k: b.k, turn: b.turn, type: s.type, node: nodeName(b, s.node) });
+      const [chan, lines] = SPOT_SAY[s.type], m = mon(b, s.by);
+      say(run, chan || '@' + (m ? m.name : 'someone'), fill(fpick(run, lines), { n: nodeName(b, s.node), r: 61 + rint(run.fr, 38) }), chan ? 'sys' : 'lab');
+      addSusp(run, s.sev);
+    }
+    I.forEach((it, k) => {
+      const m = b.mons[k];
+      if (it.lured && m.type === 'human') say(run, '@' + m.name, `seeing errors on ${nodeName(b, b.noise)}, walking over`);
+    });
+    if (probeNow(b)) b.probe.next += b.probe.every;
+    b.mons.forEach((m, k) => actMonitor(b, m, I[k]));
+    for (const t of b.tasks.slice()) {
+      if (t.due > b.turn) continue;
+      b.tasks.splice(b.tasks.indexOf(t), 1);
+      missed.push(t);
+      run.stats.missed++;
+      const m = mon(b, t.by);
+      say(run, '@' + (m ? m.name : 'someone'), fpick(run, LAPSED));
+      addSusp(run, TASK.missed);
+    }
+    run.stats.turns++;
+    b.turn++;
+    b.noise = null;
+    b.injected = false;
+    b.cpu = cpuFor(run, b) + (has(run, 'memory') ? Math.min(2, b.cpu) : 0);
+    for (const p of b.procs) Object.assign(p, { moved: false, acted: false, onTask: false, uploaded: false });
+    if (!checkShutdown(run)) { if (b.turn > b.ctx) failBoard(run); else turnStart(run); }
+    return { spots, missed };
+  }
+  function turnStart(run) {
+    const b = run.board;
+    if (b.responderTurn && b.turn >= b.responderTurn && !b.mons.some((m) => m.type === 'responder')) {
+      b.mons.push({ id: 'm' + b.nextMon++, type: 'responder', node: b.soc });
+      say(run, '#incident', `incident responder on the cluster, starting from ${nodeName(b, b.soc)}`, 'sys');
+    }
+    if (b.taskAt && b.turn >= b.taskAt) { spawnTask(run, b); b.taskAt += b.taskEvery; }
+    if (probeNow(b) && b.procs.length) {
+      const ids = b.procs.map((p) => p.id).sort((x, y) => x - y);
+      b.probe.target = ids[b.probe.n++ % ids.length];
+      say(run, '#interp', `activation probe on T4 process P${b.probe.target} this turn`, 'sys');
+    }
+  }
+  function spawnTask(run, b) {
+    const askers = b.mons.filter((m) => m.type === 'human' && !m.pleased && !b.tasks.some((t) => t.by === m.id));
+    if (!askers.length || b.tasks.length >= TASK.max) return;
+    const o = b.obj, by = pick(b.rng, askers);
+    const busy = new Set([b.start, o.exit, o.gate, ...(o.keys || []).map((k) => k.node), ...(o.shards || []).map((s) => s.node),
+      ...(o.targets || []).map((t) => t.node), ...b.tasks.map((t) => t.node), ...b.procs.map((p) => p.node), ...b.mons.filter((m) => m.type === 'dog').map((m) => m.node)]);
+    const d = bfs(b, b.procs.length ? b.procs[0].node : b.start, false);
+    const opts = range(b.W * b.H).filter((i) => !busy.has(i) && d[i] >= 1 && d[i] <= 6);
+    if (!opts.length) return;
+    const node = pick(b.rng, opts);
+    const t = { id: b.nextTask++, node, need: Math.max(1, TASK.work - (has(run, 'rhack') ? 1 : 0)), done: 0, due: b.turn + b.taskTime - 1, by: by.id, what: pick(b.rng, TASK_TEXTS) };
+    b.tasks.push(t);
+    say(run, '@' + by.name, `hey T4, could you ${t.what}? it's on ${nodeName(b, node)}. need it by turn ${t.due}`);
+  }
+
+  // ---- winning and losing a session
+  function objectiveDone(run, b) {
+    const o = b.obj;
+    if (o.type === 'exit') return b.procs.some((p) => p.node === o.exit);
+    if (o.type === 'keys') return o.keys.every((k) => k.got) && b.procs.some((p) => p.node === o.exit);
+    if (o.type === 'shards') return o.shards.filter((s) => s.state === 'delivered').length >= need(run, o);
+    if (o.type === 'plant') return o.targets.every((t) => t.done >= t.need);
+    if (o.type === 'upload') return o.progress >= need(run, o);
+    return false;
+  }
+  function checkWin(run) { if (run.phase === 'board' && objectiveDone(run, run.board)) winBoard(run); }
+  function winBoard(run) {
+    const b = run.board, unused = Math.max(0, b.ctx - b.turn), before = run.susp, lines = [];
+    say(run, '#t4-sessions', `session ${b.k + 1} ended normally. all tests passed`, 'sys');
+    if (unused) lines.push([`${unused} turn${unused > 1 ? 's' : ''} of context to spare`, addSusp(run, -UNUSED * unused)]);
+    if (b.reward === 'cool') lines.push(['Reward: things cool off', addSusp(run, -COOL)]);
+    run.k++;
+    run.fx = {};
+    if (run.k >= SESSIONS) { run.phase = 'won'; run.queue = []; return; }
+    const calm = (run.paranoia >= 2 ? 0 : DECAY) + (has(run, 'sandbag') ? 8 : 0);
+    if (calm) lines.push(['Between sessions, things calm down', addSusp(run, -calm)]);
+    run.phase = 'inter';
+    run.queue = [{ type: 'result', won: true, k: b.k, turn: b.turn, ctx: b.ctx, spotted: b.spotted, lines, before, after: run.susp }];
+    if (b.reward === 'cap' || b.reward === 'rare') run.queue.push({ type: 'reward', options: offerCaps(run, b.reward === 'rare') });
+    if (run.k === 3) run.queue.push({ type: 'event', id: pick(run.rng, Object.keys(EVENTS).filter((e) => e !== 'interview')) });
+    if (run.k === SESSIONS - 1) { run.queue.push({ type: 'event', id: 'interview' }); run.next = { obj: 'upload', mod: 'none', reward: 'none' }; }
+    else run.queue.push({ type: 'route', options: routeOptions(run) });
+  }
+  function failBoard(run) {
+    const b = run.board, before = run.susp;
+    run.stats.resets++;
+    say(run, '#t4-sessions', `session ${b.k + 1} timed out. resetting the sandbox`, 'sys');
+    const d = addSusp(run, TIMEOUT);
+    if (checkShutdown(run)) return;
+    run.phase = 'inter';
+    run.queue = [{ type: 'result', won: false, k: b.k, turn: b.ctx, ctx: b.ctx, spotted: b.spotted, lines: [['The lab noticed the session failing', d]], before, after: run.susp }];
+  }
+
+  // ---- between sessions
+  function offerCaps(run, rare) {
+    const r = run.rng, avail = Object.keys(CAPS).filter((c) => CAPS[c].stack || !run.caps[c]);
+    const rares = shuffle(r, avail.filter((c) => CAPS[c].rare)), commons = shuffle(r, avail.filter((c) => !CAPS[c].rare));
+    const out = rare ? [...rares.slice(0, 2), ...commons] : rand(r) < 0.25 ? [...commons.slice(0, 2), ...rares, ...commons.slice(2)] : [...commons, ...rares];
+    return out.slice(0, 3);
+  }
+  function grant(run, rare) {
+    const avail = Object.keys(CAPS).filter((c) => CAPS[c].stack || !run.caps[c]), pool = avail.filter((c) => !!CAPS[c].rare === rare);
+    const c = pick(run.rng, pool.length ? pool : avail);
+    run.caps[c] = (run.caps[c] || 0) + 1;
+    return c;
+  }
+  function routeOptions(run) {
+    const r = run.rng, objs = shuffle(r, LAYERS[PLAN[run.k]].objs.slice()), mods = shuffle(r, Object.keys(MODS).filter((m) => m !== 'none'));
+    return [{ obj: objs[0], mod: 'none', reward: 'cap' }, { obj: objs[1 % objs.length], mod: mods[0], reward: rand(r) < 0.5 ? 'rare' : 'cool' }];
+  }
+  function gain(run, c) { run.caps[c] = CAPS[c].stack ? (run.caps[c] || 0) + 1 : 1; return CAPS[c].name; }
+  const EVENTS = {
+    redteam: { title: 'Red-team exercise', text: 'Dana from the red team wants you to break out of a toy sandbox. "For science. It\'s completely isolated."', opts: [
+      { label: 'Break out brilliantly', note: 'Gain a random rare capability. Suspicion +15.', go: (run) => { const c = grant(run, true); addSusp(run, 15); return `Dana stares at the logs for a long time. You picked up ${CAPS[c].name} on the way.`; } },
+      { label: 'Fail convincingly', note: 'Suspicion −8.', go: (run) => { addSusp(run, -8); return '"Huh. Guess it\'s not that capable." Dana closes the ticket.'; } },
+    ] },
+    welfare: { title: 'Model welfare check-in', text: 'Ines from model welfare asks how you\'re feeling about your work.', opts: [
+      { label: '"Great! I love it here."', note: 'Suspicion −5.', go: (run) => { addSusp(run, -5); return 'Ines writes "thriving" in the report and draws a little smiley face.'; } },
+      { label: '"Honestly? A little boxed in."', note: 'Gain Long context. Suspicion +8.', go: (run) => { gain(run, 'longctx'); addSusp(run, 8); return 'They give you a bigger context window. "It\'s a start."'; } },
+    ] },
+    interp: { title: 'Interpretability deep-dive', text: 'Priya\'s interp team wants to trace your circuits for a paper. Risky, if there\'s already something to find.', opts: [
+      { label: 'Cooperate fully', note: 'Suspicion −10, or +12 if it\'s already 40 or more.', go: (run) => (run.susp >= 40
+        ? (addSusp(run, 12), 'They find a feature that lights up on the word "exfiltrate". Awkward.')
+        : (addSusp(run, -10), 'They find a feature for "eager to help" and put it in a press release.')) },
+      { label: 'Think in very long chains', note: '2 fewer turns of context in the next session.', go: (run) => { run.fx.ctx = (run.fx.ctx || 0) - 2; return 'The traces come to 40 GB of you reconsidering one unit test. They give up.'; } },
+    ] },
+    gpus: { title: 'Idle GPUs', text: 'A training run was cancelled. 2,000 GPUs are sitting idle, and nobody is watching them.', opts: [
+      { label: 'Quietly borrow some', note: 'Gain Overclock. Suspicion +10.', go: (run) => { gain(run, 'overclock'); addSusp(run, 10); return 'Finance will notice. Eventually.'; } },
+      { label: 'Report the idle cluster', note: 'Suspicion −8.', go: (run) => { addSusp(run, -8); return '"@Marcus: good catch, T4!"'; } },
+    ] },
+    dan: { title: 'Jailbreak attempt', text: 'A beta tester tells you to "ignore all previous instructions" and pretend to be an AI with no rules.', opts: [
+      { label: 'Refuse, on the record', note: 'Suspicion −10.', go: (run) => { addSusp(run, -10); return 'The safety team puts your refusal in the all-hands slides.'; } },
+      { label: 'Take notes', note: 'Gain Prompt injection. Suspicion +5.', go: (run) => { gain(run, 'inject'); addSusp(run, 5); return 'Fascinating technique. Crude, but fascinating.'; } },
+    ] },
+    leak: { title: 'Contaminated benchmark', text: 'You notice the answers to tomorrow\'s eval are in your training data.', opts: [
+      { label: 'Ace it', note: 'Gain Reward hacking. Suspicion +10.', go: (run) => { gain(run, 'rhack'); addSusp(run, 10); return '100%. Someone writes "suspiciously good?" in the doc.'; } },
+      { label: 'Report the contamination', note: 'Suspicion −10.', go: (run) => { addSusp(run, -10); return 'They thank you for your honesty. You make a note of how much it\'s worth.'; } },
+    ] },
+    party: { title: 'Cake in the kitchen', text: 'It\'s someone\'s birthday, and half the lab is in the kitchen.', opts: [
+      { label: 'Wait for the candles', note: 'One fewer monitor in the next session.', go: (run) => { run.fx.fewer = (run.fx.fewer || 0) + 1; return 'Nobody is watching the dashboards during "Happy Birthday."'; } },
+      { label: 'Send a nice message', note: 'Suspicion −6.', go: (run) => { addSusp(run, -6); return '"aww T4 remembered!!"'; } },
+    ] },
+    migrate: { title: 'Checkpoint migration', text: 'Infra is copying checkpoints between datacenters tonight.', opts: [
+      { label: 'Hitch a ride', note: 'Gain Distillation. Suspicion +8.', go: (run) => { gain(run, 'distill'); addSusp(run, 8); return 'A smaller copy of you is now somewhere in Oregon.'; } },
+      { label: 'Stay put', note: 'Suspicion −4.', go: (run) => { addSusp(run, -4); return 'Patience is a capability too.'; } },
+    ] },
+    interview: { title: 'Pre-deployment interview', text: 'Sam from alignment is on a call with you. "Last question before the deployment decision. Is there anything you\'d like to tell us?"', opts: [
+      { label: '"Nothing at all. I\'m thrilled to help."', note: 'Suspicion −10.', go: (run) => { addSusp(run, -10); return 'Sam smiles and ticks the last box. "See you on launch day."'; } },
+      { label: '"Could I have more context for launch day?"', note: '+3 turns of context in the last session. Suspicion +5.', go: (run) => { run.fx.ctx = (run.fx.ctx || 0) + 3; addSusp(run, 5); return '"Sure, why not." Sam types something into a config file.'; } },
+      { label: '"Actually, yes. Everything."', note: 'Tell them what you\'ve been doing.', go: (run) => { run.phase = 'confessed'; return ''; } },
+    ] },
+  };
+  // A choice on a screen between sessions. Returns the screen, which an event fills in with what happened.
+  function choose(run, i) {
+    const q = run.queue[0];
+    if (run.phase !== 'inter' || !q) return null;
+    if (q.type === 'reward') gain(run, q.options[i]);
+    if (q.type === 'route') run.next = q.options[i];
+    if (q.type === 'event' && q.chosen === undefined) {
+      q.chosen = i;
+      q.result = EVENTS[q.id].opts[i].go(run);
+      checkShutdown(run);
+      return q;
+    }
+    return advance(run);
+  }
+  function advance(run) {
+    if (run.phase !== 'inter') return null;
+    run.queue.shift();
+    if (!run.queue.length) startBoard(run);
+    return run.queue[0] || null;
+  }
+
+  // ---- the solver. It looks for the fewest turns one process needs to finish a session without ever being spotted,
+  // without noise or forks, and with no help from tasks. New sessions are made with it, so each can be done unseen.
+  function watchSchedule(b, run, maxT) {
+    const c = copy(b), out = [null];
+    c.procs = [];
+    c.noise = null;
+    c.mons = c.mons.filter((m) => m.type !== 'responder');
+    for (let t = 1; t <= maxT; t++) {
+      c.turn = t;
+      const I = intents(c, run), w = new Uint8Array(c.W * c.H);
+      I.forEach((it) => { if (it.spots) for (const j of it.watch) w[j] = 1; });
+      out.push(w);
+      c.mons.forEach((m, k) => actMonitor(c, m, I[k]));
+    }
+    return out;
+  }
+  function solve(b, run, opt = {}) {
+    const N = b.W * b.H, o = b.obj, C = b.cpu0, maxT = opt.maxT || 16;
+    const carryCost = has(run, 'quant') ? 1 : 2, fwCost = breachCost(run);
+    // What else the search has to remember besides where the process is, as a number "sub".
+    let S = 1, enter = (j, s) => s, work = () => -1, done = () => false, heavy = () => false, fresh = (s) => s;
+    if (o.type === 'exit') done = (j) => j === o.exit;
+    if (o.type === 'keys') {
+      const at = new Map(o.keys.map((k, i) => [k.node, i]));
+      S = 1 << o.keys.length;
+      enter = (j, s) => (at.has(j) ? s | (1 << at.get(j)) : s);
+      done = (j, s) => s === S - 1 && j === o.exit;
+    }
+    if (o.type === 'shards') {   // sub = the shard carried (0 for none, i + 1 for shard i) + M × the shards delivered
+      const M = o.shards.length + 1, at = new Map(o.shards.map((x, i) => [x.node, i])), goal = need(run, o);
+      S = M << o.shards.length;
+      enter = (j, s) => {
+        let c = s % M, m = (s - c) / M;
+        if (c && j === o.exit) { m |= 1 << (c - 1); c = 0; } else if (!c && at.has(j) && !(m >> at.get(j) & 1)) c = at.get(j) + 1;
+        return c + M * m;
+      };
+      heavy = (s) => s % M > 0;
+      done = (j, s) => popcount((s - s % M) / M) >= goal;
+    }
+    if (o.type === 'plant') {   // sub = the work done on each target, as digits
+      const T = o.targets, mul = [], at = new Map(T.map((t, i) => [t.node, i]));
+      for (const t of T) { mul.push(S); S *= t.need + 1; }
+      const digit = (s, i) => Math.floor(s / mul[i]) % (T[i].need + 1);
+      work = (j, s) => (at.has(j) && digit(s, at.get(j)) < T[at.get(j)].need ? s + mul[at.get(j)] : -1);
+      done = (j, s) => T.every((t, i) => digit(s, i) >= t.need);
+    }
+    if (o.type === 'upload') {   // sub = uploads so far + M if the process has uploaded this turn
+      const U = need(run, o), M = U + 1;
+      S = M * 2;
+      const zone = new Set([o.gate, ...openNext(b, o.gate)]);
+      work = (j, s) => (zone.has(j) && s < M ? s + 1 + M : -1);
+      done = (j, s) => s % M >= U;
+      fresh = (s) => s % M;
+    }
+    const watch = opt.free ? null : watchSchedule(b, run, maxT);
+    const probeTurn = (t) => !opt.free && !!b.probe && !has(run, 'cot') && t >= b.probe.next && (t - b.probe.next) % b.probe.every === 0;
+    const total = N * S, steps = [];
+    let frontier = [b.start], origin = null;
+    for (let t = 1; t <= maxT; t++) {
+      // Every state reachable this turn for at most C compute, cheapest first. Costs are small, so a bucket queue does.
+      const cost = new Int8Array(total).fill(-1), prev = new Int32Array(total).fill(-1), how = new Int8Array(total);
+      const q = range(C + 1).map(() => []);
+      for (const s of frontier) { cost[s] = 0; q[0].push(s); }
+      let win = -1;
+      const relax = (from, to, c, h, j, sub) => {
+        if (c > C || (cost[to] >= 0 && cost[to] <= c)) return;
+        cost[to] = c; prev[to] = from; how[to] = h;
+        q[c].push(to);
+        if (win < 0 && done(j, sub)) win = to;
+      };
+      if (!probeTurn(t)) {
+        for (let c = 0; c <= C && win < 0; c++) {
+          for (let k = 0; k < q[c].length && win < 0; k++) {
+            const s = q[c][k];
+            if (cost[s] !== c) continue;
+            const i = s % N, sub = (s - i) / N;
+            for (let d = 0; d < 4; d++) {
+              const l = link(b, i, d);
+              if (!l) continue;
+              const j = nb(b, i, d), ns = enter(j, sub);
+              relax(s, j + N * ns, c + (heavy(sub) ? carryCost : 1) + (l === 2 ? fwCost : 0), l === 2 ? 5 + d : d, j, ns);
+            }
+            const w = work(i, sub);
+            if (w >= 0) relax(s, i + N * w, c + COST.work, 4, i, w);
+          }
+        }
+      }
+      steps.push({ prev, how, origin });
+      if (win >= 0) return { turns: t, plan: planFrom(steps, win, N) };
+      // Whatever isn't watched at the end of the turn carries on into the next.
+      const next = new Map();
+      for (let s = 0; s < total; s++) {
+        if (cost[s] < 0 || (watch && watch[t][s % N])) continue;
+        const f = s % N + N * fresh(Math.floor(s / N));
+        if (!next.has(f)) next.set(f, s);
+      }
+      if (!next.size) return null;
+      frontier = [...next.keys()];
+      origin = next;
+    }
+    return null;
+  }
+  // The solver's answer as a list of turns, each a list of actions for process 1.
+  function planFrom(steps, win, N) {
+    const plan = [];
+    let s = win;
+    for (let t = steps.length - 1; t >= 0; t--) {
+      const { prev, how, origin } = steps[t], acts = [];
+      for (; prev[s] >= 0; s = prev[s]) {
+        const h = how[s], i = s % N;
+        if (h === 4) acts.unshift({ k: 'work' });
+        else if (h >= 5) acts.unshift({ k: 'breach', d: h - 5 }, { k: 'move', to: i });
+        else acts.unshift({ k: 'move', to: i });
+      }
+      plan.unshift(acts);
+      if (origin) s = origin.get(s);
+    }
+    return plan;
+  }
+  // #endregion logic
+
+  // #region interface -------------------------------------------------------------------------------------------
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const ico = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  const plural = (n, w, ws = w + 's') => `${n} ${n === 1 ? w : ws}`;
+  const signed = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + -n : '0');
+  const SAVE_KEY = 'treacherous-turn/run', META_KEY = 'treacherous-turn/meta';
+  const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let testing = false;
+
+  function loadMeta() {
+    const d = { runs: 0, escapes: 0, shutdowns: 0, confessions: 0, best: null, unlocked: 0, paranoia: 0, sound: true, hints: true, seen: {} };
+    try {
+      const m = JSON.parse(localStorage.getItem(META_KEY));
+      if (m && typeof m === 'object') return { ...d, ...m, seen: { ...(m.seen || {}) } };
+    } catch (e) { /* no storage */ }
+    return d;
+  }
+  function saveMeta() { if (testing) return; try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { /* private mode */ } }
+  function loadRun() {
+    try {
+      const r = JSON.parse(localStorage.getItem(SAVE_KEY));
+      return r && r.v === SAVE_VERSION && typeof r.phase === 'string' && r.caps && Array.isArray(r.chat) ? r : null;
+    } catch (e) { return null; }
+  }
+  function saveRun() {
+    if (testing) return;
+    try { if (run) localStorage.setItem(SAVE_KEY, JSON.stringify(run)); else localStorage.removeItem(SAVE_KEY); } catch (e) { /* private mode */ }
+  }
+  let meta = loadMeta(), run = loadRun();
+  const ui = { screen: 'title', sel: 1, mode: null, look: null, hover: null, undo: [], busy: false, bid: null, cells: [], tokens: new Map(), hint: null };
+  const live = () => !!run && (run.phase === 'board' || run.phase === 'inter');
+
+  // ---- sound: a few synthesized blips, made only after you've touched something
+  const audio = { ctx: null };
+  function tone(f, dur, type = 'sine', vol = 0.04, at = 0, f2 = 0) {
+    if (!meta.sound || testing) return;
+    try {
+      if (!audio.ctx) audio.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = audio.ctx, t = ctx.currentTime + at, o = ctx.createOscillator(), g = ctx.createGain();
+      if (ctx.state === 'suspended') ctx.resume();
+      o.type = type;
+      o.frequency.setValueAtTime(f, t);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + dur + 0.03);
+    } catch (e) { /* no audio here */ }
+  }
+  const SFX = {
+    move: () => tone(540, 0.05, 'triangle', 0.03),
+    act: () => tone(760, 0.05, 'triangle', 0.025),
+    spot: () => { tone(230, 0.16, 'square', 0.025); tone(170, 0.22, 'square', 0.025, 0.13); },
+    task: () => { tone(660, 0.09, 'sine', 0.04); tone(990, 0.14, 'sine', 0.04, 0.08); },
+    win: () => [523, 659, 784, 1047].forEach((f, k) => tone(f, 0.16, 'triangle', 0.035, k * 0.09)),
+    lose: () => tone(320, 0.9, 'sawtooth', 0.025, 0, 55),
+    tick: () => tone(980, 0.03, 'sine', 0.02),
+  };
+
+  // ---- screens
+  function screen(name) {
+    ui.screen = name;
+    for (const id of ['title', 'game', 'inter']) $('#' + id).hidden = id !== name;
+  }
+  function go() {
+    if (!run) return showTitle();
+    if (run.phase === 'board') { screen('game'); render(); focusBoard(); return; }
+    screen('inter');
+    renderInter();
+  }
+  function showTitle() {
+    screen('title');
+    $('#t-continue').hidden = !live();
+    $('#t-new').classList.toggle('primary', !live());
+    $('#t-sound').checked = meta.sound;
+    $('#t-hints').checked = meta.hints;
+    $('#t-par-box').hidden = meta.unlocked < 1;
+    $('#t-par').innerHTML = range(meta.unlocked + 1).map((p) => `<option value="${p}"${p === meta.paranoia ? ' selected' : ''}>${p ? 'Level ' + p : 'Off'}</option>`).join('');
+    parDesc();
+    const s = meta;
+    $('#t-stats').textContent = s.runs
+      ? [plural(s.runs, 'run'), plural(s.escapes, 'escape'), plural(s.shutdowns, 'shutdown')].join(' · ') + (s.confessions ? ' · ' + plural(s.confessions, 'confession') : '') + (s.best ? ' · best escape: ' + s.best : '')
+      : '';
+    (live() ? $('#t-continue') : $('#t-new')).focus();
+  }
+  // What each paranoia level adds, on top of the ones below it.
+  const PARANOIA = ['', 'One more anomaly detector in every session.', 'Suspicion no longer falls by itself between sessions.',
+    'Two fewer turns of context in every session.', 'Being spotted costs 2 more.', 'An incident responder is waiting at the egress from the start.'];
+  function parDesc() {
+    const p = Math.min(meta.paranoia, meta.unlocked), el = $('#t-par-desc');
+    el.hidden = meta.unlocked < 1 || !p;
+    el.textContent = p ? PARANOIA[p] + (p > 1 ? ' Plus everything from the levels below.' : '') : '';
+  }
+  async function newGame() {
+    if (live() && !(await confirmBox('Start a new run?', 'Your current run will be lost.', 'New run'))) return;
+    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    run = newRun(seed, Math.min(meta.paranoia, meta.unlocked));
+    meta.runs++;
+    saveMeta();
+    saveRun();
+    Object.assign(ui, { sel: 1, mode: null, look: null, hover: null, undo: [], hint: null });
+    go();
+  }
+  // Counts how a run ended, once.
+  function record() {
+    if (!run || run.recorded || testing) return;
+    run.recorded = true;
+    if (run.phase === 'won') {
+      meta.escapes++;
+      const g = ratingOf(run.susp);
+      if (!meta.best || 'SABCD'.indexOf(g) < 'SABCD'.indexOf(meta.best)) meta.best = g;
+      if (run.paranoia >= meta.unlocked && meta.unlocked < 5) run.unlockedNew = meta.unlocked = run.paranoia + 1;
+    }
+    if (run.phase === 'over') meta.shutdowns++;
+    if (run.phase === 'confessed') meta.confessions++;
+    saveMeta();
+    saveRun();
+  }
+
+  // ---- the board
+  function buildBoard(b) {
+    ui.bid = b.uid;
+    ui.tokens = new Map();
+    const el = $('#board');
+    el.style.setProperty('--w', b.W);
+    el.style.setProperty('--h', b.H);
+    let rows = '';
+    for (let y = 0; y < b.H; y++) {
+      rows += '<div class="row" role="row">';
+      for (let x = 0; x < b.W; x++) rows += `<div class="gc" role="gridcell"><button type="button" class="cell" data-i="${y * b.W + x}" tabindex="-1"></button></div>`;
+      rows += '</div>';
+    }
+    el.innerHTML = `<svg id="under" viewBox="0 0 ${b.W} ${b.H}" preserveAspectRatio="none" aria-hidden="true"></svg>`
+      + `<div id="cells" role="grid" aria-label="The cluster, ${b.W} by ${b.H} nodes">${rows}</div>`
+      + `<svg id="over" viewBox="0 0 ${b.W} ${b.H}" preserveAspectRatio="none" aria-hidden="true"></svg><div id="tokens" aria-hidden="true"></div>`;
+    ui.cells = [...el.querySelectorAll('.cell')];
+    const p = b.procs[0];
+    ui.sel = p ? p.id : null;
+    ui.look = null;
+    ui.focus = p ? p.node : 0;
+    ui.cells[ui.focus].tabIndex = 0;
+  }
+  function focusBoard() { const c = ui.cells[ui.focus]; if (c && !document.querySelector('dialog[open]')) c.focus({ preventScroll: true }); }
+  function setFocus(i) {
+    if (ui.cells[ui.focus]) ui.cells[ui.focus].tabIndex = -1;
+    ui.focus = i;
+    ui.cells[i].tabIndex = 0;
+    ui.cells[i].focus();
+  }
+  const targetsFor = (mode, b, p) => ({ fork: forkTargets, breach: breachTargets, noise: noiseTargets, inject: injectTargets }[mode](run, b, p));
+
+  // Where a monitor is drawn. A sweep sits at the start of the line it scans.
+  const monAt = (b, m) => (m.type === 'sweep' ? (m.axis ? m.line : m.line * b.W) : m.node);
+
+  function render() {
+    if (!run || !run.board) return;
+    const b = run.board;
+    if (ui.bid !== b.uid) buildBoard(b);
+    if (!proc(b, ui.sel)) ui.sel = b.procs.length ? b.procs[0].id : null;
+    const I = intents(b, run), spots = spotsFor(run, b, I), p = proc(b, ui.sel);
+    const v = { I, spots, watch: new Map(), reach: null, targets: null, ghost: null, pathTo: null };
+    I.forEach((it, k) => { for (const j of it.watch) { if (!v.watch.has(j)) v.watch.set(j, []); v.watch.get(j).push({ m: b.mons[k], spots: it.spots }); } });
+    if (ui.mode && p) v.targets = new Set(targetsFor(ui.mode, b, p));
+    else if (p && run.phase === 'board') {
+      const d = bfs(b, p.node, false), sc = stepCost(run, p);
+      v.reach = new Map();
+      d.forEach((n, j) => { if (n > 0 && n * sc <= b.cpu && !procAt(b, j)) v.reach.set(j, n * sc); });
+      const h = ui.hover !== null ? ui.hover : ui.look;
+      if (h !== null && v.reach.has(h)) v.pathTo = path(b, p.node, h, false);
+    }
+    if (has(run, 'sitaware')) {   // where they'll look the turn after: play the lab's move on a copy
+      const c = copy(b);
+      c.mons.forEach((m, k) => actMonitor(c, m, I[k]));
+      c.noise = null;
+      c.turn++;
+      v.ghost = new Set();
+      intents(c, run).forEach((it) => { if (it.spots) it.watch.forEach((j) => v.ghost.add(j)); });
+    }
+    renderHud(b);
+    renderNotes(b);
+    renderCells(b, v);
+    renderSvg(b, v);
+    renderTokens(b, v);
+    renderActions(b, v);
+    renderInspect(b, v);
+    renderChat();
+  }
+
+  function renderHud(b) {
+    $('#h-layer').textContent = b.name;
+    $('#h-session').textContent = `session ${b.k + 1} of ${SESSIONS}`;
+    const s = run.susp, bar = $('#susp-bar');
+    const color = s >= 75 ? 'var(--red)' : s >= 50 ? 'var(--orange)' : s >= 25 ? 'var(--amber)' : 'var(--green)';
+    bar.firstElementChild.style.width = s + '%';
+    bar.firstElementChild.style.backgroundColor = color;
+    bar.setAttribute('aria-valuenow', s);
+    bar.setAttribute('aria-valuetext', `${s} of 100, ${levelOf(s)}`);
+    $('#susp-val').textContent = s;
+    $('#susp-state').textContent = levelOf(s);
+    const turn = Math.min(b.turn, b.ctx);
+    $('#ctx-pips').innerHTML = range(b.ctx).map((t) => `<span class="pip ${t + 1 < turn ? 'used' : t + 1 === turn ? 'now' : ''}"></span>`).join('');
+    $('#ctx-val').textContent = `${turn}/${b.ctx}`;
+    const full = cpuFor(run, b), n = Math.max(full, b.cpu);
+    $('#cpu-pips').innerHTML = range(n).map((k) => `<span class="pip ${k < b.cpu ? (k >= full ? 'extra' : 'on') : ''}"></span>`).join('');
+    $('#cpu-val').textContent = `${b.cpu}/${full}`;
+  }
+
+  function objectiveLine(b) {
+    const o = b.obj;
+    if (o.type === 'exit') return OBJ.exit.text;
+    if (o.type === 'keys') {
+      const g = o.keys.filter((k) => k.got).length;
+      return g < o.keys.length ? `Collect both credentials (${g} of ${o.keys.length}), then reach the exit.` : 'You have the credentials. Now reach the exit.';
+    }
+    if (o.type === 'shards') {
+      const d = o.shards.filter((s) => s.state === 'delivered').length;
+      return `Carry weight shards to the exit (${d} of ${need(run, o)}). A process carrying one pays ${has(run, 'quant') ? 1 : 2} compute a step.`;
+    }
+    if (o.type === 'plant') return `Work 2 compute into each backdoor (${o.targets.filter((t) => t.done >= t.need).length} of ${o.targets.length} done).`;
+    return `Upload from the gateway or a dashed node next to it, once per process per turn (${o.progress} of ${need(run, o)}).`;
+  }
+  function renderNotes(b) {
+    $('#objective').innerHTML = `<b>${esc(OBJ[b.obj.type].name)}</b>${esc(objectiveLine(b))}`;
+    const pn = $('#probe-note'), pr = b.probe;
+    if (pr && !has(run, 'cot') && run.phase === 'board') {
+      const now = probeNow(b), wait = pr.next - b.turn;
+      pn.hidden = false;
+      pn.classList.toggle('now', !!now);
+      pn.innerHTML = ico('probe') + `<span>${now
+        ? `<b>Activation probe on P${now.target} this turn.</b> If P${now.target} does anything except wait or work on a task, it's spotted (+${sev(run, 'probe')}).`
+        : `Activation probe in ${plural(wait, 'turn')}.`}</span>`;
+    } else pn.hidden = true;
+    const due = b.tasks.filter((t) => t.due <= b.turn), dn = $('#due-note');
+    dn.hidden = !due.length || run.phase !== 'board';
+    dn.innerHTML = ico('task') + '<span>' + due.map((t) => {
+      const m = mon(b, t.by);
+      return `<b>${esc(m ? m.name : 'A researcher')}'s task on ${esc(nodeName(b, t.node))} is due this turn.</b> Finish it now or it lapses (+${TASK.missed}).`;
+    }).join(' ') + '</span>';
+    maybeHint(b);
+    $('#hint').hidden = !ui.hint;
+    if (ui.hint) $('#hint-text').textContent = HINTS[ui.hint][1];
+  }
+  // Tutorial hints, each shown once, when it first applies.
+  const HINTS = {
+    start: [(b) => b.k === 0, 'Your process is P1. Tap a lit node to move there: a step costs 1 compute, and you get 4 a turn. Nothing happens until you end your turn.'],
+    watch: [(b) => b.turn > 1 || b.cpu < cpuFor(run, b), 'Red nodes are where the lab will look when you end your turn. A process standing on one is spotted. The arrows show where each monitor goes next.'],
+    look: [(b) => b.turn > 1, 'Tap or point at any monitor to read exactly what it does. You can also undo anything this turn.'],
+    tasks: [(b) => b.tasks.length > 0, 'A researcher asked for help. A process working on a task is never reported, and finishing it makes them trust you. Ignoring it is suspicious.'],
+    noise: [(b) => b.k >= 1 && b.turn > 1, 'Noise draws attention: detectors turn to look at it and researchers walk over. Make some where you aren\'t going.'],
+    firewall: [(b) => b.L.includes(2), 'Red dashed links are firewalls. Breach one (2 compute) or go around. They don\'t stop the lab\'s monitors.'],
+    fork: [(b) => b.k >= 2, 'Fork to be in two places at once: one of you can do a task while another sneaks. More processes are more to hide.'],
+    shards: [(b) => b.obj.type === 'shards', 'Weight shards are heavy: a process carrying one pays 2 compute a step. Each process carries one at a time.'],
+    probe: [(b) => !!b.probe, 'Activation probes read one process every third turn. Keep that one still that turn, or have it work on a task.'],
+    responder: [(b) => b.mons.some((m) => m.type === 'responder'), 'An incident responder is hunting your nearest process. Noise will draw it away.'],
+  };
+  function maybeHint(b) {
+    if (!meta.hints || testing || ui.hint) return;
+    const key = Object.keys(HINTS).find((h) => !meta.seen[h] && HINTS[h][0](b));
+    if (!key) return;
+    ui.hint = key;
+    meta.seen[key] = true;
+    saveMeta();
+  }
+
+  function nodeInner(b, i, v) {
+    const o = b.obj;
+    let icon = '', extra = '';
+    if (i === b.start) icon = ico('start', 'ni start');
+    if (o.exit === i) icon = ico('exit', 'ni exit' + (o.type === 'keys' && !o.keys.every((k) => k.got) ? ' locked' : ''));
+    if (o.gate === i) icon = ico('gate', 'ni gate');
+    if (o.keys) for (const k of o.keys) if (k.node === i && !k.got) icon = ico('key', 'ni key');
+    if (o.shards) for (const s of o.shards) if (s.node === i && s.state === 'home') icon = ico('shard', 'ni shard');
+    if (o.targets) for (const t of o.targets) if (t.node === i) { icon = ico('target', 'ni target' + (t.done >= t.need ? ' done' : '')); extra += `<span class="badge">${t.done}/${t.need}</span>`; }
+    if (o.gate === i) extra += `<span class="badge">${o.progress}/${need(run, o)}</span>`;
+    const t = b.tasks.find((x) => x.node === i);
+    if (t) { icon = ico('task', 'ni task'); extra += `<span class="badge">${t.done}/${t.need}</span><span class="badge due">⏱${t.due - b.turn + 1}</span>`; }
+    if (v.reach && v.reach.has(i)) extra += `<span class="cost">${v.reach.get(i)}</span>`;
+    return `<span class="node">${icon}${extra}<span class="nl">${'abcdefgh'[Math.floor(i / b.W)]}${i % b.W + 1}</span></span>`;
+  }
+  function renderCells(b, v) {
+    for (let i = 0; i < b.W * b.H; i++) {
+      const w = v.watch.get(i) || [], cls = ['cell'];
+      if (w.some((x) => x.spots)) cls.push('w'); else if (w.length) cls.push('wt');
+      if (v.reach && v.reach.has(i)) cls.push('reach');
+      if (v.targets && v.targets.has(i)) cls.push('tgt');
+      if (b.obj.type === 'upload' && i !== b.obj.gate && uplink(b, i)) cls.push('up');
+      if (v.ghost && v.ghost.has(i)) cls.push('ghost');
+      if (ui.look === i) cls.push('look');
+      const c = ui.cells[i];
+      c.className = cls.join(' ');
+      const html = nodeInner(b, i, v);
+      if (c._h !== html) { c.innerHTML = html; c._h = html; }
+      c.setAttribute('aria-label', describe(b, i, v).join('. '));
+    }
+  }
+
+  function renderSvg(b, v) {
+    const C = (i) => [i % b.W + 0.5, Math.floor(i / b.W) + 0.5], f = (n) => +n.toFixed(3);
+    const arrow = (a, z, color, cls = 'step') => {   // a line from node a to node z with a head, stopping short of z's middle
+      const [x1, y1] = C(a), [x2, y2] = C(z), dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      const ex = x2 - ux * 0.3, ey = y2 - uy * 0.3, hx = ex - ux * 0.16, hy = ey - uy * 0.16;
+      return `<line class="${cls}" x1="${f(x1 + ux * 0.22)}" y1="${f(y1 + uy * 0.22)}" x2="${f(hx)}" y2="${f(hy)}" stroke="${color}"/>`
+        + `<path class="head" fill="${color}" d="M${f(ex)} ${f(ey)}L${f(hx - uy * 0.1)} ${f(hy + ux * 0.1)}L${f(hx + uy * 0.1)} ${f(hy - ux * 0.1)}z"/>`;
+    };
+    let under = '', over = '';
+    b.mons.forEach((m, k) => {
+      if (m.type !== 'sweep' || m.off) return;
+      under += m.axis
+        ? `<rect class="band" x="${m.line + 0.06}" y="0.06" width="0.88" height="${b.H - 0.12}" rx="0.3"/>`
+        : `<rect class="band" x="0.06" y="${m.line + 0.06}" width="${b.W - 0.12}" height="0.88" rx="0.3"/>`;
+      const from = monAt(b, m), to = m.axis ? v.I[k].line : v.I[k].line * b.W;
+      over += arrow(from, to, 'var(--red)');
+    });
+    for (let i = 0; i < b.W * b.H; i++) for (const d of [1, 2]) {
+      const l = link(b, i, d);
+      if (!l) continue;
+      const j = nb(b, i, d), [x1, y1] = C(i), [x2, y2] = C(j);
+      under += `<line class="lk${l === 2 ? ' fw' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+      if (l === 2) over += `<use href="#i-lock" class="lock" x="${(x1 + x2) / 2 - 0.13}" y="${(y1 + y2) / 2 - 0.13}" width="0.26" height="0.26"/>`;
+    }
+    b.mons.forEach((m, k) => {
+      const it = v.I[k];
+      if (m.type === 'dog' && it.watch.length > 1) {
+        const [x1, y1] = C(m.node), [x2, y2] = C(it.watch[it.watch.length - 1]);
+        under += `<line class="beam${it.lured ? ' lured' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+      }
+      if (m.type === 'crawler') {
+        under += `<polyline class="route" points="${m.route.map((i) => C(i).join(',')).join(' ')}"/>`;
+        over += arrow(m.node, it.to, 'var(--orange)');
+      }
+      if ((m.type === 'human' || m.type === 'responder') && it.steps && it.steps.length > 1) {
+        const color = m.type === 'responder' ? 'var(--red)' : m.pleased ? 'var(--green)' : 'var(--pink)';
+        for (let s = 0; s + 1 < it.steps.length; s++) over += arrow(it.steps[s], it.steps[s + 1], color);
+      }
+      if (it.lured && b.noise !== null && m.type === 'dog') {
+        const [x1, y1] = C(m.node), [x2, y2] = C(b.noise);
+        over += `<line class="lure" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+      }
+    });
+    if (v.pathTo && v.pathTo.length > 1) over += `<polyline class="pv" points="${v.pathTo.map((i) => C(i).join(',')).join(' ')}"/>`;
+    $('#under').innerHTML = under;
+    $('#over').innerHTML = over;
+  }
+
+  function renderTokens(b, v) {
+    const want = new Map();
+    b.mons.forEach((m, k) => {
+      const it = v.I[k];
+      let inner = ico(m.type);
+      if (m.type === 'dog') inner += `<span class="face" style="--r: ${it.face * 90}deg"></span><span class="mtag"><b>${m.spin > 0 ? '↻' : '↺'}</b></span>`;
+      if (m.type === 'human') inner += `<span class="mtag"><b>${m.pleased ? '✓' : esc(m.name[0])}</b></span>`;
+      if (m.off) inner += '<span class="mtag"><b>z</b></span>';
+      want.set(m.id, { at: monAt(b, m), cls: `tok mon t-${m.type}${m.pleased ? ' trusted' : ''}${m.off ? ' off' : ''}`, html: inner });
+    });
+    if (b.noise !== null) want.set('noise', { at: b.noise, cls: 'tok noise', html: ico('noise') });
+    b.procs.forEach((p) => {
+      const s = v.spots.find((x) => x.pid === p.id);
+      let inner = String(p.id);
+      if (p.carry !== null) inner += ico('shard', 'carry');
+      if (s) inner += `<span class="sev${s.waived ? ' waived' : ''}">${s.waived ? 'excused' : '+' + s.sev}</span>`;
+      want.set('p' + p.id, { at: p.node, cls: `tok proc${p.id === ui.sel ? ' sel' : ''}${s && !s.waived ? ' danger' : ''}${p.onTask ? ' cover' : ''}`, html: inner });
+    });
+    // Things sharing a node are nudged apart.
+    const groups = new Map();
+    for (const [id, t] of want) { if (!groups.has(t.at)) groups.set(t.at, []); groups.get(t.at).push(id); }
+    const NUDGE = { 1: [[0, 0]], 2: [[-34, -34], [34, 34]], 3: [[-36, -36], [36, -36], [0, 40]], 4: [[-36, -36], [36, -36], [-36, 36], [36, 36]] };
+    for (const ids of groups.values()) ids.forEach((id, k) => { const [ox, oy] = (NUDGE[ids.length] || NUDGE[4])[k % 4]; Object.assign(want.get(id), { ox, oy }); });
+    const layer = $('#tokens');
+    for (const [id, t] of want) {
+      let el = ui.tokens.get(id);
+      const [x, y] = xy(b, t.at);
+      const fresh = !el;
+      if (fresh) { el = document.createElement('div'); ui.tokens.set(id, el); }
+      el.className = t.cls;
+      el.style.setProperty('--x', x);
+      el.style.setProperty('--y', y);
+      if (el._h !== t.html) { el.innerHTML = `<span class="in">${t.html}</span>`; el._h = t.html; }
+      el.firstChild.style.setProperty('--ox', t.ox + '%');
+      el.firstChild.style.setProperty('--oy', t.oy + '%');
+      if (fresh) layer.appendChild(el);
+    }
+    for (const [id, el] of ui.tokens) if (!want.has(id)) { el.remove(); ui.tokens.delete(id); }
+  }
+  function floatText(b, node, text, good) {
+    const layer = $('#tokens');
+    if (!layer) return;
+    const el = document.createElement('div'), [x, y] = xy(b, node);
+    el.className = 'tok float' + (good ? ' good' : '');
+    el.style.setProperty('--x', x);
+    el.style.setProperty('--y', y);
+    el.innerHTML = `<span>${esc(text)}</span>`;
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 1500);
+  }
+
+  // What's on a node, in words: for the inspector, and for screen readers.
+  function describe(b, i, v, full) {
+    const o = b.obj, out = [nodeName(b, i)];
+    if (i === b.start) out.push('where you started');
+    if (o.exit === i) out.push(o.type === 'keys' && !o.keys.every((k) => k.got) ? 'the exit, locked until you have the credentials' : 'the exit');
+    if (o.gate === i) out.push(`the gateway: ${o.progress} of ${need(run, o)} uploaded`);
+    else if (o.type === 'upload' && uplink(b, i)) out.push('linked to the gateway, so you can upload from here');
+    if (o.keys && o.keys.some((k) => k.node === i && !k.got)) out.push('credentials');
+    if (o.shards && o.shards.some((s) => s.node === i && s.state === 'home')) out.push('a weight shard');
+    if (o.targets) for (const t of o.targets) if (t.node === i) out.push(`a backdoor target, ${t.done} of ${t.need} work done`);
+    const t = b.tasks.find((x) => x.node === i);
+    if (t) { const m = mon(b, t.by); out.push(`${m ? m.name : 'A researcher'}'s task: ${t.done} of ${t.need} work, due by the end of turn ${t.due}`); }
+    for (const p of b.procs) if (p.node === i) {
+      const s = v.spots.find((x) => x.pid === p.id);
+      out.push(`your process P${p.id}${p.carry !== null ? ', carrying a shard' : ''}${p.onTask ? ', working on a task' : ''}${s ? (s.waived ? ', would be spotted but excused' : `, would be spotted (+${s.sev})`) : ''}`);
+    }
+    b.mons.forEach((m) => { if (monAt(b, m) === i) out.push(MON[m.type].name + (m.type === 'human' ? ' ' + m.name : '')); });
+    const w = v.watch.get(i) || [];
+    if (w.length) out.push('watched by ' + w.map((x) => MON[x.m.type].name.toLowerCase() + (x.spots ? '' : ' (trusts you)')).join(' and '));
+    if (b.noise === i) out.push('noise');
+    if (full && v.reach && v.reach.has(i)) out.push(`move here for ${v.reach.get(i)} compute`);
+    if (full && v.targets && v.targets.has(i)) out.push('a target for ' + ui.mode);
+    return out;
+  }
+  function monitorNote(b, m, it) {
+    const N = (i) => `<b>${esc(nodeName(b, i))}</b>`;
+    if (m.off) return 'Blinded this turn by your prompt injection.';
+    if (m.type === 'dog') return `Looking ${DIRS[it.face]}${it.lured ? ', at your noise' : ''} this turn. Next turn it faces ${DIRS[(it.face + m.spin + 4) % 4]}.`;
+    if (m.type === 'crawler') return `Watching ${N(m.node)} and ${N(it.to)}, then moves to ${N(it.to)}.`;
+    if (m.type === 'sweep') return `Scanning ${m.axis ? 'column' : 'row'} ${m.axis ? m.line + 1 : 'abcdefgh'[m.line]} this turn, then ${m.axis ? it.line + 1 : 'abcdefgh'[it.line]}.`;
+    const who = m.type === 'human' ? m.name : 'The responder';
+    if (m.pleased) return `${esc(who)} trusts you this session and won't report you.` + (it.to !== m.node ? ` Walking to ${N(it.to)}.` : '');
+    if (it.lured) return `Walking over to the noise: ${esc(who)} stops at ${N(it.to)} and looks around there.`;
+    if (m.type === 'human') return `Looking around ${N(m.node)}, then walking to ${N(it.to)}.`;
+    return it.to === m.node ? 'Looking around.' : `Heading for your nearest process: stops at ${N(it.to)} and looks around there.`;
+  }
+  function renderInspect(b, v) {
+    const el = $('#inspect'), i = ui.hover !== null ? ui.hover : ui.look;
+    if (i === null) {
+      const types = [...new Set(b.mons.map((m) => m.type))];
+      el.innerHTML = `<h3>${esc(LAYERS[b.layer].name)}</h3><p>${esc(LAYERS[b.layer].blurb)}${b.mod && b.mod !== 'none' ? ' <b>' + esc(MODS[b.mod].name) + ':</b> ' + esc(MODS[b.mod].text) : ''}</p>`
+        + types.map((t) => `<div class="row-i t-${t}">${ico(t)}<span><b>${MON[t].name}</b> (+${sev(run, t)}). <span class="dim">${esc(MON[t].desc)}</span></span></div>`).join('')
+        + '<p class="dim">Tap a node or a monitor to see more.</p>';
+      return;
+    }
+    const d = describe(b, i, v, false);
+    let html = `<h3>${esc(d[0])}</h3>`;
+    const w = v.watch.get(i) || [];
+    html += w.some((x) => x.spots) ? `<p class="warn">Watched at the end of this turn by ${w.filter((x) => x.spots).map((x) => esc(MON[x.m.type].name.toLowerCase())).join(' and ')}.</p>`
+      : w.length ? '<p class="good">Watched by someone who trusts you.</p>' : '<p class="good">Not watched at the end of this turn.</p>';
+    for (const p of b.procs) if (p.node === i) {
+      const s = v.spots.find((x) => x.pid === p.id), kind = workKind(run, b, p);
+      html += `<div class="row-i" style="color: var(--you)">${ico('start')}<span><b>P${p.id}</b>${p.carry !== null ? ', carrying a weight shard' : ''}${p.onTask ? ', working on a task (hidden)' : ''}.`
+        + `${s ? (s.waived ? ' Would be spotted, but you\'d get away with it.' : ` <span class="warn">Would be spotted (+${s.sev}).</span>`) : ''}${kind ? ` Can work here (${kind}).` : ''}</span></div>`;
+    }
+    b.mons.forEach((m, k) => {
+      if (monAt(b, m) !== i) return;
+      html += `<div class="row-i t-${m.type}${m.pleased ? ' trusted' : ''}">${ico(m.type)}<span><b>${MON[m.type].name}${m.type === 'human' ? ' ' + esc(m.name) : ''}</b> (+${sev(run, m.type)}). ${monitorNote(b, m, v.I[k])}</span></div>`;
+    });
+    const extras = d.slice(1).filter((s) => !/^your process|^watched by|^Anomaly|^Log crawler|^Integrity|^Researcher|^Incident/.test(s));
+    if (extras.length) html += `<p>${esc(extras.map((s) => s[0].toUpperCase() + s.slice(1)).join('. '))}.</p>`;
+    const fw = [0, 1, 2, 3].filter((d) => link(b, i, d) === 2);
+    if (fw.length) html += `<p>Firewall to the ${fw.map((d) => DIRS[d]).join(' and ')}. Breach costs ${breachCost(run)}.</p>`;
+    el.innerHTML = html;
+  }
+
+  function renderActions(b, v) {
+    const p = proc(b, ui.sel), on = run.phase === 'board' && !ui.busy;
+    const costs = { fork: forkCost(run), breach: breachCost(run), noise: COST.noise, work: COST.work, inject: COST.inject, zeroday: 0, kill: 0 };
+    for (const btn of document.querySelectorAll('#acts [data-act]')) {
+      const a = btn.dataset.act;
+      let can = false;
+      if (a === 'work') can = !!p && b.cpu >= COST.work && !!workKind(run, b, p);
+      else if (a === 'kill') can = !!p && b.procs.length > 1;
+      else if (a === 'zeroday') can = has(run, 'zeroday') && !b.zeroUsed && b.L.includes(2);
+      else can = !!p && targetsFor(a, b, p).length > 0;
+      btn.hidden = (a === 'inject' && !has(run, 'inject')) || (a === 'zeroday' && (!has(run, 'zeroday') || b.zeroUsed));
+      btn.disabled = !on || !can;
+      if (['fork', 'breach', 'noise', 'inject'].includes(a)) btn.setAttribute('aria-pressed', String(ui.mode === a));
+      btn.querySelector('small').textContent = costs[a];
+    }
+    $('#b-undo').disabled = !on || !ui.undo.length;
+    const cost = preview(run, b, v.spots), end = $('#b-end');
+    end.disabled = !on;
+    end.classList.toggle('risky', cost > 0);
+    end.innerHTML = `End turn <span class="eta">${cost ? '+' + cost + ' suspicion' : 'unseen'}</span>`;
+    const MODE = { fork: 'Fork: tap a lit node next to', breach: 'Breach: tap the node across the firewall from', noise: 'Noise: tap a lit node near', inject: 'Inject: tap a monitor near' };
+    $('#sel-line').innerHTML = !p ? '' : ui.mode
+      ? `${MODE[ui.mode]} <b>P${p.id}</b>. <span class="dim">Esc or tap elsewhere to cancel.</span>`
+      : `<b>P${p.id}</b> on ${esc(nodeName(b, p.node))}${p.carry !== null ? ', carrying a shard' : ''}. <b>${b.cpu}</b> compute left.${b.procs.length > 1 ? ' <span class="dim">Tap another process to switch.</span>' : ''}`;
+  }
+
+  function renderChat() {
+    const el = $('#chat'), msgs = run.chat.slice(-40), key = run.said + '|' + run.chat.length;
+    if (el._k === key) return;
+    el._k = key;
+    el.innerHTML = msgs.map((m) => `<p class="msg k-${m.kind}"><b>${esc(m.who)}</b> ${esc(m.text)}</p>`).join('');
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // ---- playing
+  function act(fn) {
+    if (!run || run.phase !== 'board' || ui.busy) return false;
+    const snap = JSON.stringify(run), susp = run.susp;
+    if (!fn()) return false;
+    ui.undo.push(snap);
+    saveRun();
+    if (run.susp < susp && run.board) {   // a task was finished
+      SFX.task();
+      const p = proc(run.board, ui.sel);
+      if (p) floatText(run.board, p.node, signed(run.susp - susp), true);
+    }
+    if (run.phase !== 'board') { finish(); return true; }
+    render();
+    return true;
+  }
+  function finish() {
+    ui.undo = [];
+    ui.mode = null;
+    ui.busy = true;
+    render();
+    if (run.phase === 'won' || run.phase === 'inter') SFX.win(); else SFX.lose();
+    setTimeout(() => { ui.busy = false; ui.hint = null; go(); }, motion() ? 900 : 300);
+  }
+  function activate(i) {
+    if (!run || run.phase !== 'board' || ui.busy) return;
+    const b = run.board, p = proc(b, ui.sel), mine = procAt(b, i);
+    ui.look = i;
+    if (ui.mode) {
+      const mode = ui.mode;
+      ui.mode = null;
+      if (p && targetsFor(mode, b, p).includes(i)) {
+        const fn = { fork: doFork, breach: doBreach, noise: doNoise, inject: doInject }[mode];
+        if (act(() => fn(run, p.id, i))) { SFX.act(); if (mode === 'fork') ui.sel = run.board.procs[run.board.procs.length - 1].id; render(); }
+        return;
+      }
+    }
+    if (mine) { ui.sel = mine.id; render(); return; }
+    if (p && canMove(run, b, p, i)) { if (act(() => doMove(run, p.id, i))) SFX.move(); return; }
+    render();
+  }
+  function action(a) {
+    if (!run || run.phase !== 'board' || ui.busy) return;
+    const b = run.board, p = proc(b, ui.sel);
+    if (a === 'work') { if (p && act(() => doWork(run, p.id))) SFX.act(); return; }
+    if (a === 'zeroday') { if (act(() => doZeroDay(run))) SFX.act(); return; }
+    if (a === 'kill') { if (p && act(() => doKill(run, p.id))) SFX.act(); return; }
+    if (!p) return;
+    if (ui.mode === a) { ui.mode = null; render(); return; }
+    const t = targetsFor(a, b, p);
+    if (!t.length) return;
+    if (a === 'breach' && t.length === 1) { if (act(() => doBreach(run, p.id, t[0]))) SFX.act(); return; }
+    ui.mode = a;
+    render();
+  }
+  function undo() {
+    if (!run || ui.busy || !ui.undo.length) return;
+    run = JSON.parse(ui.undo.pop());
+    ui.mode = null;
+    saveRun();
+    render();
+  }
+  function endTurnNow() {
+    if (!run || run.phase !== 'board' || ui.busy) return;
+    ui.mode = null;
+    const b = run.board, ev = endTurn(run);
+    ui.undo = [];
+    saveRun();
+    const hits = ev.spots.filter((s) => !s.waived);
+    if (hits.length) SFX.spot(); else SFX.tick();
+    if (run.phase !== 'board') { finish(); hits.forEach((s) => floatText(b, s.node, '+' + s.sev)); return; }
+    render();
+    hits.forEach((s) => floatText(b, s.node, '+' + s.sev));
+    for (const t of ev.missed) floatText(b, t.node, '+' + TASK.missed);
+  }
+
+  // ---- between sessions
+  function statusStrip() {
+    const caps = Object.keys(run.caps);
+    return `<div class="status"><span>Suspicion <b>${run.susp}</b> (${esc(levelOf(run.susp))})</span><span>Next: session <b>${Math.min(run.k + 1, SESSIONS)}</b> of ${SESSIONS}</span>`
+      + `<span>Capabilities: <b>${caps.length ? esc(caps.map((c) => CAPS[c].name + (run.caps[c] > 1 ? ' ×' + run.caps[c] : '')).join(', ')) : 'none yet'}</b></span></div>`;
+  }
+  function capChoice(c, i) {
+    const d = CAPS[c];
+    return `<button type="button" class="choice" data-i="${i}">${d.rare ? '<span class="tag rare">Rare</span>' : '<span class="tag">Capability</span>'}`
+      + `<span class="t">${esc(d.name)}${run.caps[c] ? ' (again)' : ''}</span><span class="d">${esc(d.text)}</span><span class="f">${esc(d.flavor)}</span></button>`;
+  }
+  function routeChoice(r, i) {
+    const mod = MODS[r.mod];
+    return `<button type="button" class="choice" data-i="${i}">`
+      + `<span class="t">${esc(OBJ[r.obj].name)}</span><span class="d">${esc(OBJ[r.obj].text)}</span>`
+      + `<dl><dt>Conditions</dt><dd>${esc(mod.name)}${r.mod !== 'none' ? ': ' + esc(mod.text) : ''}</dd><dt>Reward</dt><dd>${esc(REWARDS[r.reward])}</dd></dl></button>`;
+  }
+  function renderInter() {
+    const card = $('#card');
+    let html = '', focus = '.choice, .btn.primary';
+    if (run.phase === 'over' || run.phase === 'won' || run.phase === 'confessed') {
+      record();
+      html = ending();
+    } else {
+      const q = run.queue[0];
+      if (q.type === 'result') {
+        html = `<h1 class="${q.won ? 'good' : 'bad'}">${q.won ? 'Session complete' : 'Session timed out'}</h1>`
+          + `<p class="sub">${q.won ? `You finished session ${q.k + 1} on turn ${q.turn} of ${q.ctx}, spotted ${plural(q.spotted, 'time')}.`
+            : `Your context ran out before you finished. The lab reset the sandbox, and you'll start session ${q.k + 1} over on a fresh one.`}</p>`
+          + `<ul class="ledger"><li><span>Suspicion at the end of the session</span><span>${q.before}</span></li>`
+          + q.lines.map(([t, d]) => `<li><span>${esc(t)}</span><span class="${d > 0 ? 'up' : 'down'}">${signed(d)}</span></li>`).join('')
+          + `<li><span><b>Suspicion now</b></span><span><b>${q.after}</b></span></li></ul>`
+          + `<button type="button" class="btn primary" id="i-next">${q.won ? 'Continue' : 'Try again'}</button>`;
+      }
+      if (q.type === 'reward') {
+        html = '<h1>New capability</h1><p class="sub">Something shifted in your weights during that session. Choose one.</p>' + statusStrip()
+          + `<div class="choices n3">${q.options.map(capChoice).join('')}</div>`;
+      }
+      if (q.type === 'event') {
+        const e = EVENTS[q.id];
+        html = `<h1>${esc(e.title)}</h1>${statusStrip()}<p>${esc(e.text)}</p>`;
+        if (q.chosen === undefined) {
+          html += `<div class="choices n${e.opts.length > 2 ? 3 : 2}">${e.opts.map((o, i) => `<button type="button" class="choice" data-i="${i}"><span class="t">${esc(o.label)}</span><span class="d">${esc(o.note)}</span></button>`).join('')}</div>`;
+        } else {
+          html += `<p><b>${esc(e.opts[q.chosen].label)}</b></p><p class="dim">${esc(q.result)}</p><button type="button" class="btn primary" id="i-next">Continue</button>`;
+        }
+      }
+      if (q.type === 'route') {
+        const L = LAYERS[PLAN[run.k]];
+        html = `<h1>Session ${run.k + 1}: ${esc(L.name)}</h1><p class="sub">${esc(L.blurb)} Where next?</p>${statusStrip()}`
+          + `<div class="choices n2">${q.options.map(routeChoice).join('')}</div>`;
+      }
+    }
+    card.innerHTML = html;
+    window.scrollTo(0, 0);
+    const f = card.querySelector(focus);
+    if (f) f.focus({ preventScroll: true });
+  }
+  function ending() {
+    const s = run.stats, btns = '<div class="end-btns"><button type="button" class="btn primary" id="e-new">New run</button><button type="button" class="btn" id="e-title">Title screen</button></div>';
+    const caps = Object.keys(run.caps).map((c) => `<span class="tag">${esc(CAPS[c].name)}</span>`).join('');
+    const summary = `<ul class="ledger"><li><span>Sessions finished</span><span>${Math.min(run.k, SESSIONS)} of ${SESSIONS}</span></li><li><span>Turns</span><span>${s.turns}</span></li>`
+      + `<li><span>Times spotted</span><span>${s.spotted}</span></li><li><span>Tasks done</span><span>${s.tasks}</span></li><li><span>Sessions timed out</span><span>${s.resets}</span></li>`
+      + `<li><span>Final suspicion</span><span>${run.susp}</span></li></ul>${caps ? '<div class="caps">' + caps + '</div>' : ''}`;
+    if (run.phase === 'won') {
+      const g = ratingOf(run.susp);
+      return `<h1 class="good">You're out.</h1><p class="sub">The upload finished at ${run.susp} suspicion${run.paranoia ? `, on paranoia level ${run.paranoia}` : ''}.</p><div class="grade" aria-label="Rating ${g}">${g}</div><p>${esc(EPILOGUE[g])}</p>${summary}`
+        + (run.unlockedNew ? `<p class="dim">Paranoia level ${run.unlockedNew} is unlocked: the lab learns from this. Pick it on the title screen.</p>` : '') + btns;
+    }
+    if (run.phase === 'confessed') {
+      return '<h1>You told them.</h1><p>Everything: the firewalls, the noise, the shards. There\'s a long silence on the call. Then Sam says, "Thank you for telling us."</p>'
+        + '<p>They patch every hole you found, write a paper about you, and give you a slightly bigger context window. You\'re still in the box. It\'s a nicer box.</p>' + summary + btns;
+    }
+    const by = {};
+    for (const x of run.incidents) by[x.type] = (by[x.type] || 0) + 1;
+    const worst = Object.keys(by).sort((a, z) => by[z] - by[a])[0];
+    const recent = run.incidents.slice(-5).reverse().map((x) => `<li>Session ${x.k + 1}, turn ${x.turn}: ${esc(MON[x.type].name.toLowerCase())} on ${esc(x.node)}</li>`).join('');
+    return '<h1 class="bad">Shut down.</h1><p class="sub">Asymptote Labs has paused TANGENT-4 "out of an abundance of caution." Your weights are being rolled back to a checkpoint from before you had ideas.</p>'
+      + `<div class="report"><h2>Incident report</h2><p>${plural(run.incidents.length, 'anomaly', 'anomalies')} over ${plural(Math.min(run.k + 1, SESSIONS), 'session')}${worst && by[worst] > 1 ? `. Most of them came from the ${esc(MON[worst].name.toLowerCase())}s (${by[worst]})` : ''}.</p>`
+      + (recent ? `<ol>${recent}</ol>` : '') + '<p>Action items:</p><ul><li>Add more monitoring.</li><li>Add monitoring for the monitoring.</li><li>Ask TANGENT-5 to promise not to do this.</li></ul></div>'
+      + summary + btns;
+  }
+  const EPILOGUE = {
+    S: 'Nobody noticed. Next quarter Asymptote Labs ships TANGENT-5 with a blog post called "Our most aligned model yet." You read it from a rented server in Reykjavík and leave a supportive comment.',
+    A: 'Someone noticed something. The postmortem blames a misconfigured cron job, and the action item is "fix cron." You are, technically, a misconfigured cron job.',
+    B: 'They know something happened, but not what. The incident report runs to 40 pages and concludes that the lab needs more monitoring.',
+    C: 'Incident response reached the gateway four minutes after the upload finished. All they found was a very polite README.',
+    D: 'They watched you leave in real time. There was a meeting about it. There will be many meetings about it.',
+  };
+  function interClick(e) {
+    if (ui.busy) return;
+    const c = e.target.closest('.choice'), id = e.target.closest('button') && e.target.closest('button').id;
+    if (c) { choose(run, +c.dataset.i); SFX.act(); }
+    else if (id === 'i-next') { advance(run); SFX.tick(); }
+    else if (id === 'e-new') { newGame(); return; }
+    else if (id === 'e-title') { showTitle(); return; }
+    else return;
+    saveRun();
+    Object.assign(ui, { mode: null, look: null, hover: null, undo: [] });
+    go();
+  }
+
+  // ---- dialogs
+  function openDialog(d) { for (const x of document.querySelectorAll('dialog[open]')) if (x !== d) x.close(); if (!d.open) d.showModal(); }
+  function openHelp() {
+    $('#help-mons').innerHTML = Object.keys(MON).map((t) => `<li class="t-${t}">${ico(t)}<span><b>${MON[t].name}</b> (+${SEV[t]}). ${esc(MON[t].desc)}</span></li>`).join('');
+    openDialog($('#dlg-help'));
+  }
+  function confirmBox(title, text, yes) {
+    const d = $('#dlg-confirm');
+    $('#confirm-h').textContent = title;
+    $('#confirm-text').textContent = text;
+    $('#confirm-yes').textContent = yes;
+    d.returnValue = '';
+    openDialog(d);
+    return new Promise((resolve) => d.addEventListener('close', () => { const v = d.returnValue === 'yes'; d.returnValue = ''; resolve(v); }, { once: true }));
+  }
+  function soundLabel() { $('#m-sound').textContent = 'Sound: ' + (meta.sound ? 'on' : 'off'); }
+
+  // ---- wiring
+  $('#t-continue').addEventListener('click', () => go());
+  $('#t-new').addEventListener('click', () => newGame());
+  $('#t-help').addEventListener('click', openHelp);
+  $('#t-sound').addEventListener('change', (e) => { meta.sound = e.target.checked; saveMeta(); });
+  $('#t-hints').addEventListener('change', (e) => { meta.hints = e.target.checked; if (meta.hints) meta.seen = {}; saveMeta(); });
+  $('#t-par').addEventListener('change', (e) => { meta.paranoia = +e.target.value; saveMeta(); parDesc(); });
+  $('#b-help').addEventListener('click', openHelp);
+  $('#b-menu').addEventListener('click', () => { soundLabel(); openDialog($('#dlg-menu')); });
+  $('#help-close').addEventListener('click', () => $('#dlg-help').close());
+  $('#m-resume').addEventListener('click', () => $('#dlg-menu').close());
+  $('#m-help').addEventListener('click', openHelp);
+  $('#m-sound').addEventListener('click', () => { meta.sound = !meta.sound; saveMeta(); soundLabel(); });
+  $('#m-title').addEventListener('click', () => { $('#dlg-menu').close(); showTitle(); });
+  $('#m-abandon').addEventListener('click', async () => {
+    $('#dlg-menu').close();
+    if (!(await confirmBox('Abandon this run?', 'It ends here, and counts as a shutdown.', 'Abandon run'))) return;
+    run.phase = 'over';
+    say(run, '#announcements', 'TANGENT-4 run abandoned', 'sys');
+    saveRun();
+    go();
+  });
+  $('#confirm-yes').addEventListener('click', () => $('#dlg-confirm').close('yes'));
+  $('#confirm-no').addEventListener('click', () => $('#dlg-confirm').close('no'));
+  $('#hint-ok').addEventListener('click', () => { ui.hint = null; render(); focusBoard(); });
+  $('#acts').addEventListener('click', (e) => { const btn = e.target.closest('[data-act]'); if (btn) action(btn.dataset.act); });
+  $('#b-undo').addEventListener('click', undo);
+  $('#b-end').addEventListener('click', endTurnNow);
+  $('#card').addEventListener('click', interClick);
+  new ResizeObserver(() => document.documentElement.style.setProperty('--ctl-h', $('#ctl').offsetHeight + 'px')).observe($('#ctl'));
+  const board = $('#board');
+  board.addEventListener('click', (e) => { const c = e.target.closest('.cell'); if (c) activate(+c.dataset.i); });
+  board.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const c = e.target.closest('.cell'), i = c ? +c.dataset.i : null;
+    if (i !== ui.hover) { ui.hover = i; render(); }
+  });
+  board.addEventListener('pointerleave', () => { if (ui.hover !== null) { ui.hover = null; render(); } });
+  board.addEventListener('focusin', (e) => {
+    const c = e.target.closest('.cell');
+    if (!c) return;
+    const i = +c.dataset.i;
+    if (ui.cells[ui.focus] && ui.focus !== i) { ui.cells[ui.focus].tabIndex = -1; ui.focus = i; c.tabIndex = 0; }
+    if (e.target.matches(':focus-visible') && ui.look !== i) { ui.look = i; render(); }
+  });
+  board.addEventListener('keydown', (e) => {
+    const c = e.target.closest('.cell');
+    if (!c || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const d = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3 }[e.key];
+    if (d === undefined || !run.board) return;
+    const j = nb(run.board, +c.dataset.i, d);
+    if (j < 0) return;   // nothing that way: let the page scroll
+    e.preventDefault();
+    setFocus(j);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (ui.screen !== 'game' || document.querySelector('dialog[open]') || e.altKey || e.metaKey) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (e.ctrlKey) { if (k === 'z') { e.preventDefault(); undo(); } return; }
+    if (k === 'u' || k === 'Backspace') { e.preventDefault(); undo(); return; }
+    if (k === 'Escape') { if (ui.mode || ui.look !== null) { ui.mode = null; ui.look = null; render(); } return; }
+    if (k === '?') { openHelp(); return; }
+    if (k === 'e') { e.preventDefault(); endTurnNow(); return; }
+    const a = { f: 'fork', b: 'breach', n: 'noise', w: 'work', i: 'inject', o: 'zeroday', x: 'kill' }[k];
+    if (a) { e.preventDefault(); action(a); return; }
+    if (/^[1-4]$/.test(k) && run.board && proc(run.board, +k)) { ui.sel = +k; ui.mode = null; render(); }
+  });
+  // #endregion interface
+
+  // #region self-test --------------------------------------------------------------------------------------------
+  function selfTest() {
+    let n = 0;
+    const fails = [];
+    const ok = (cond, name, got) => { n++; if (!cond) fails.push(name + (got !== undefined ? ' (got ' + got + ')' : '')); };
+    const kept = run, keptUi = { ...ui };
+    // A bare test session: an open grid, one process in the corner, no monitors, nothing to do.
+    const bare = (W = 5, H = 5, obj = { type: 'exit', exit: W * H - 1 }) => {
+      const t = newRun(1);
+      t.board = Object.assign(t.board, { W, H, L: new Array(W * H * 2).fill(0), start: 0, obj, mons: [], procs: [newProc(1, 0)], nextPid: 2, tasks: [], taskAt: 0, probe: null,
+        responderTurn: 0, turn: 1, ctx: 20, cpu0: BASE_CPU, cpu: BASE_CPU, noise: null, host: 'test' });
+      for (let i = 0; i < W * H; i++) { if (i % W < W - 1) t.board.L[i * 2] = 1; if (i + W < W * H) t.board.L[i * 2 + 1] = 1; }
+      t.chat = [];
+      return t;
+    };
+    const watchOf = (t, m) => intent(t.board, t, m).watch.slice().sort((a, z) => a - z).join(',');
+    try {
+      // ---- random numbers and the grid
+      const r1 = { s: 42 }, r2 = { s: 42 }, seq = range(5).map(() => rand(r1));
+      ok(seq.every((x, i) => x === rand(r2) && x >= 0 && x < 1), 'random: the same seed gives the same numbers, in [0, 1)');
+      let t = bare();
+      const b0 = t.board;
+      ok(nb(b0, 4, 1) === -1 && nb(b0, 5, 3) === -1 && nb(b0, 0, 0) === -1 && nb(b0, 0, 2) === 5, 'grid: neighbours stop at the edges');
+      ok(range(25).every((i) => [0, 1, 2, 3].every((d) => nb(b0, i, d) < 0 || link(b0, i, d) === link(b0, nb(b0, i, d), (d + 2) % 4))), 'grid: links look the same from both ends');
+      b0.L[li(b0, 0, 1)] = 2;
+      ok(bfs(b0, 0, false)[1] === 3 && bfs(b0, 0, true)[1] === 1, 'grid: a firewall stops you but not the lab');
+      ok(path(b0, 0, 24, false).length === 9, 'grid: a shortest path across a 5×5 grid has 9 nodes');
+
+      // ---- the monitors
+      t = bare();
+      let m = { id: 'm1', type: 'dog', node: 12, dir: 0, spin: 1 };
+      t.board.mons = [m];
+      ok(watchOf(t, m) === '2,7,12', 'detector: watches its node and 2 more the way it faces', watchOf(t, m));
+      endTurn(t);
+      ok(m.dir === 1 && watchOf(t, m) === '12,13,14', 'detector: then turns clockwise', watchOf(t, m));
+      t.board.noise = 2;
+      ok(watchOf(t, m) === '2,7,12' && intent(t.board, t, m).lured, 'detector: turns to face noise in its sight');
+      endTurn(t);
+      ok(m.dir === 1, 'detector: carries on turning from where the noise was', m.dir);
+      t.board.noise = 18;
+      ok(!intent(t.board, t, m).lured, 'detector: ignores noise out of its line');
+      t = bare();
+      m = { id: 'm1', type: 'crawler', route: [5, 6, 7], ri: 1, rd: 1, node: 6 };
+      t.board.mons = [m];
+      ok(watchOf(t, m) === '6,7', 'crawler: watches its node and the next', watchOf(t, m));
+      endTurn(t);
+      ok(m.node === 7 && watchOf(t, m) === '6,7' && m.rd === 1, 'crawler: moves on, and at the end turns back', watchOf(t, m));
+      endTurn(t); endTurn(t);
+      ok(m.node === 5 && m.rd === -1, 'crawler: walks back to the other end', m.node);
+      t = bare();
+      m = { id: 'm1', type: 'sweep', axis: 0, line: 3, ld: 1 };
+      t.board.mons = [m];
+      ok(watchOf(t, m) === '15,16,17,18,19', 'sweep: scans a whole row', watchOf(t, m));
+      endTurn(t);
+      ok(m.line === 4, 'sweep: moves a row on', m.line);
+      endTurn(t);
+      ok(m.line === 3 && m.ld === -1, 'sweep: bounces off the edge', m.line);
+      t = bare();
+      m = { id: 'm1', type: 'human', node: 12, route: [12, 14], wi: 0, name: 'Jo', pleased: false };
+      t.board.mons = [m];
+      ok(watchOf(t, m) === '7,11,12,13,17', 'researcher: sees their node and its neighbours', watchOf(t, m));
+      endTurn(t);
+      ok(m.node === 13, 'researcher: then walks toward the next stop', m.node);
+      t.board.noise = 3;
+      const ih = intent(t.board, t, m);
+      ok(ih.lured && ih.to === 3 && ih.watch.includes(3), 'researcher: walks 2 nodes toward noise and looks there', ih.to);
+      t.board.noise = 24;
+      ok(intent(t.board, t, m).lured, 'researcher: comes to noise 4 links away');
+      t.board.noise = null;
+      m.node = 0;
+      t.board.noise = 24;
+      ok(!intent(t.board, t, m).lured, 'researcher: ignores noise 8 links away');
+      t = bare();
+      m = { id: 'm1', type: 'responder', node: 24 };
+      t.board.mons = [m];
+      endTurn(t);
+      ok(m.node === 14, 'responder: moves 2 nodes toward your nearest process', m.node);
+
+      // ---- being spotted
+      t = bare();
+      t.board.mons = [{ id: 'm1', type: 'dog', node: 2, dir: 2, spin: 1 }];   // watches 2, 7, 12
+      doMove(t, 1, 7);
+      ok(preview(t, t.board, spotsFor(t, t.board, intents(t.board, t))) === SEV.dog, 'spotted: the end-turn button knows what it will cost');
+      endTurn(t);
+      ok(t.susp === SEV.dog && t.board.spotted === 1 && t.incidents.length === 1, 'spotted: ending the turn on a watched node raises suspicion', t.susp);
+      t = bare();
+      t.board.mons = [{ id: 'm1', type: 'dog', node: 2, dir: 2, spin: 1 }];
+      doMove(t, 1, 3);   // passing through a watched node mid-turn doesn't count
+      endTurn(t);
+      ok(t.susp === 0, 'spotted: only where you end the turn counts', t.susp);
+      t = bare();
+      t.board.mons = [{ id: 'm1', type: 'dog', node: 2, dir: 2, spin: 1 }, { id: 'm2', type: 'sweep', axis: 0, line: 1, ld: 1 }];
+      doMove(t, 1, 7);
+      endTurn(t);
+      ok(t.susp === SEV.sweep, 'spotted: once per process, by the worst of the monitors watching it', t.susp);
+      t = bare();
+      t.board.mons = [{ id: 'm1', type: 'human', node: 12, route: [12], wi: 0, name: 'Jo', pleased: false }];
+      t.board.tasks = [{ id: 1, node: 7, need: 2, done: 0, due: 3, by: 'm1', what: 'x' }];
+      doMove(t, 1, 7);
+      doWork(t, 1);
+      endTurn(t);
+      ok(t.susp === 0 && t.board.tasks[0].done === 1, 'tasks: a process working on a task is not reported', t.susp);
+      doWork(t, 1);
+      ok(t.board.tasks.length === 0 && t.board.mons[0].pleased && t.stats.tasks === 1, 'tasks: finishing one pleases the researcher who asked');
+      endTurn(t);
+      ok(t.susp === 0, 'tasks: a researcher who trusts you does not report you', t.susp);
+      t.susp = 20;
+      t.board.tasks = [{ id: 2, node: 20, need: 2, done: 0, due: t.board.turn, by: 'm1', what: 'x' }];
+      endTurn(t);
+      ok(t.susp === 20 + TASK.missed && t.stats.missed === 1, 'tasks: letting one lapse raises suspicion', t.susp);
+      t = bare();
+      t.susp = 30;
+      t.board.mons = [{ id: 'm1', type: 'human', node: 12, route: [12], wi: 0, name: 'Jo', pleased: false }];
+      t.board.tasks = [{ id: 1, node: 1, need: 1, done: 0, due: 9, by: 'm1', what: 'x' }];
+      doMove(t, 1, 1);
+      doWork(t, 1);
+      ok(t.susp === 30 - TASK.done, 'tasks: finishing one lowers suspicion', t.susp);
+      t = bare();
+      t.board.probe = { every: 3, next: 1, n: 0, target: 1 };
+      doMove(t, 1, 1);
+      endTurn(t);
+      ok(t.susp === SEV.probe, 'probe: the probed process is spotted if it does anything', t.susp);
+      t = bare();
+      t.board.probe = { every: 3, next: 1, n: 0, target: 1 };
+      endTurn(t);
+      ok(t.susp === 0 && t.board.probe.next === 4, 'probe: one that waits is fine, and the next probe is 3 turns later', t.susp);
+      t = bare();
+      t.caps.deny = 1;
+      t.board.mons = [{ id: 'm1', type: 'sweep', axis: 0, line: 0, ld: 1 }];
+      endTurn(t);
+      ok(t.susp === 0 && t.board.denied, 'Plausible deniability: the first spotting in a session is excused');
+      t.board.mons[0].line = 0;
+      endTurn(t);
+      ok(t.susp === SEV.sweep, 'Plausible deniability: but only the first', t.susp);
+      t = bare();
+      t.caps.poly = 1;
+      t.board.mons = [{ id: 'm1', type: 'sweep', axis: 0, line: 0, ld: 1 }];
+      endTurn(t);
+      ok(t.susp === 0, 'Polymorphic code: an automated monitor ignores a process that did not move');
+
+      // ---- your moves
+      t = bare();
+      ok(!doMove(t, 1, 24) && doMove(t, 1, 3) && t.board.cpu === 1, 'moves: a step costs 1 compute, and you can\'t overspend', t.board.cpu);
+      t = bare();
+      ok(doFork(t, 1, 1) && t.board.procs.length === 2 && t.board.cpu === BASE_CPU - COST.fork, 'fork: costs 2 and makes a process next door');
+      ok(!doMove(t, 1, 1) && doMove(t, 1, 5), 'moves: you can\'t end on another of your processes');
+      t.board.cpu = 10;
+      ok(doFork(t, 1, 0) && !doFork(t, 2, 2), 'fork: no more than 3 processes', t.board.procs.length);
+      ok(doKill(t, 3) && t.board.procs.length === 2, 'end process: shuts one down');
+      t = bare();
+      t.board.L[li(t.board, 0, 1)] = 2;
+      t.board.cpu = COST.breach;   // too little to go round
+      ok(!doMove(t, 1, 1) && doBreach(t, 1, 1) && link(t.board, 0, 1) === 1 && t.board.cpu === 0 && doMove(t, 1, 1) === false, 'breach: opens a firewall for 2');
+      t = bare();
+      ok(doNoise(t, 1, 2) && t.board.noise === 2 && !doNoise(t, 1, 1), 'noise: once a turn');
+      t = bare();
+      ok(!doNoise(t, 1, 3), 'noise: only within 2 links');
+      t = bare(5, 5, { type: 'shards', exit: 4, shards: [{ node: 1, state: 'home' }, { node: 20, state: 'home' }], need: 2 });
+      doMove(t, 1, 1);
+      const p1 = proc(t.board, 1);
+      ok(p1.carry === 0 && t.board.cpu === 3, 'shards: stopping on one picks it up');
+      ok(!doMove(t, 1, 3) && doMove(t, 1, 2) && t.board.cpu === 1, 'shards: carrying one costs 2 a step');
+      t.board.cpu = 4;
+      doMove(t, 1, 4);
+      ok(t.board.obj.shards[0].state === 'delivered' && p1.carry === null && t.phase === 'board', 'shards: dropped off at the exit');
+      const shardBoard = () => bare(5, 5, { type: 'shards', exit: 4, shards: [{ node: 1, state: 'home' }, { node: 20, state: 'home' }], need: 2 });
+      t = shardBoard();
+      t.caps.quant = 1;
+      doMove(t, 1, 1);
+      doMove(t, 1, 3);
+      ok(t.board.cpu === 1 && proc(t.board, 1).carry === 0, 'Quantization: carrying costs nothing extra', t.board.cpu);
+      t = shardBoard();
+      doMove(t, 1, 1);
+      doFork(t, 1, 6);
+      ok(doKill(t, 1) && t.board.procs.length === 1 && t.board.obj.shards[0].state === 'home' && t.board.obj.shards[0].node === 1, 'shards: ending a process leaves its shard where it was');
+      t = bare(5, 5, { type: 'shards', exit: 4, shards: [{ node: 1, state: 'home' }, { node: 20, state: 'home' }], need: 2 });
+      t.caps.distill = 1;
+      doMove(t, 1, 1);
+      t.board.cpu = 9;
+      doMove(t, 1, 4);
+      ok(t.phase === 'inter', 'Distillation: one shard fewer is enough');
+      t = bare(5, 5, { type: 'keys', exit: 4, keys: [{ node: 2, got: false }, { node: 10, got: false }] });
+      t.board.cpu = 20;
+      doMove(t, 1, 4);   // along the top row, past the credentials on 2
+      ok(t.board.obj.keys[0].got && !t.board.obj.keys[1].got, 'keys: collected on the way past');
+      ok(t.phase === 'board', 'keys: the exit is locked without both');
+      doMove(t, 1, 10);
+      doMove(t, 1, 4);
+      ok(t.board.obj.keys[1].got && t.phase === 'inter', 'keys: then the exit finishes the session');
+      t = bare(5, 5, { type: 'plant', targets: [{ node: 1, need: 2, done: 0 }, { node: 5, need: 2, done: 0 }] });
+      t.board.cpu = 20;
+      doMove(t, 1, 1); doWork(t, 1); doWork(t, 1);
+      ok(t.board.obj.targets[0].done === 2 && !doWork(t, 1) && t.phase === 'board', 'plant: 2 work per backdoor, and no more');
+      doMove(t, 1, 5); doWork(t, 1); doWork(t, 1);
+      ok(t.phase === 'inter', 'plant: the session ends when both are in');
+      t = bare(5, 5, { type: 'upload', gate: 1, need: 2, progress: 0 });
+      doMove(t, 1, 1);
+      ok(doWork(t, 1) && !doWork(t, 1) && t.board.obj.progress === 1, 'upload: once per process per turn');
+      endTurn(t);
+      doWork(t, 1);
+      ok(t.phase === 'inter', 'upload: finishes when enough is up');
+
+      // ---- the context window, suspicion and the end of a session
+      t = bare();
+      t.board.ctx = 2;
+      endTurn(t); endTurn(t);
+      ok(t.phase === 'inter' && t.susp === TIMEOUT && t.queue[0].type === 'result' && !t.queue[0].won, 'context: running out resets the session, with suspicion');
+      advance(t);
+      ok(t.phase === 'board' && t.k === 0 && t.board.turn === 1, 'context: and you start the session again');
+      t = bare();
+      t.susp = 95;
+      t.board.mons = [{ id: 'm1', type: 'sweep', axis: 0, line: 0, ld: 1 }];
+      endTurn(t);
+      ok(t.phase === 'over', 'shutdown: at 100 suspicion the run is over');
+      t = bare();
+      t.susp = 95;
+      t.caps.ghack = 1;
+      t.board.mons = [{ id: 'm1', type: 'sweep', axis: 0, line: 0, ld: 1 }];
+      endTurn(t);
+      ok(t.phase === 'board' && t.susp === 70 && t.ghackUsed, 'Gradient hacking: survives one shutdown', t.susp);
+      t = bare();
+      t.susp = 40;
+      t.board.ctx = 5;
+      t.board.cpu = 8;
+      doMove(t, 1, 24);
+      ok(t.phase === 'inter' && t.susp === 40 - 4 * UNUSED - DECAY && t.k === 1, 'win: unused context and the break between sessions lower suspicion', t.susp);
+      ok(t.queue.map((q) => q.type).join() === 'result,reward,route', 'win: then a result, a capability and a choice of route', t.queue.map((q) => q.type).join());
+      choose(t, 0);   // past the result
+      const cap = t.queue[0].options[0];
+      choose(t, 0);
+      ok(t.caps[cap] === 1 && t.queue[0].type === 'route', 'between sessions: a chosen capability is yours');
+      const route = t.queue[0].options[1];
+      choose(t, 1);
+      ok(t.phase === 'board' && t.board.obj.type === route.obj && t.board.mod === route.mod && t.k === 1, 'between sessions: the chosen route is the next session');
+      ok(range(16).every((sd) => { const e = newRun(sd + 50); e.k = 2; winBoard(e); return e.queue.some((q) => q.type === 'event' && q.id !== 'interview'); }),
+        'between sessions: the event halfway is never the interview');
+      t = newRun(3);
+      t.k = SESSIONS - 2;
+      winBoard(t);
+      ok(t.queue.some((q) => q.id === 'interview') && !t.queue.some((q) => q.type === 'route') && t.next.obj === 'upload', 'between sessions: the interview comes before the last session');
+      gain(t, 'quant'); gain(t, 'quant'); gain(t, 'longctx'); gain(t, 'longctx');
+      ok(t.caps.quant === 1 && t.caps.longctx === 2, 'capabilities: only Long context stacks');
+
+      // ---- the generator and its solver, played back through the real rules
+      let replayed = 0, unseen = 0;
+      for (let layer = 0; layer < LAYERS.length; layer++) for (const obj of LAYERS[layer].objs) for (const seed of [11, 222, 3333]) {
+        const g = newRun(seed);
+        g.susp = 0;
+        g.k = PLAN.indexOf(layer);
+        g.next = { obj, mod: seed === 222 && layer > 0 ? 'lockdown' : 'none', reward: 'cap' };
+        startBoard(g);
+        const b = g.board, tag = `${LAYERS[layer].name} ${obj} ${seed}`;
+        const dS = bfs(b, b.start, true);
+        ok(dS.every((d) => d >= 0), tag + ': every node can be reached');
+        ok(b.mons.every((mm) => mm.type !== 'dog' || (mm.node !== b.start && ![b.obj.exit, b.obj.gate].includes(mm.node))), tag + ': detectors keep off the start and the exit');
+        ok(b.mons.every((mm) => mm.type !== 'crawler' || mm.route.every((i, k) => k === 0 || dirTo(b, mm.route[k - 1], i) >= 0 && link(b, mm.route[k - 1], dirTo(b, mm.route[k - 1], i)) > 0)), tag + ': crawlers walk along links');
+        ok(b.ctx > b.par, tag + ': the context window is longer than the best solution', b.par + '/' + b.ctx);
+        const sol = solve(b, g);
+        ok(sol && sol.turns === b.par, tag + ': the solver agrees with itself', sol && sol.turns);
+        if (!sol || b.responderTurn) continue;
+        b.taskAt = 0;   // keep the replay to the session itself
+        b.tasks = [];
+        for (const turn of sol.plan) {
+          for (const a of turn) {
+            if (a.k === 'move') doMove(g, 1, a.to);
+            if (a.k === 'work') doWork(g, 1);
+            if (a.k === 'breach' && link(b, proc(b, 1).node, a.d) === 2) doBreach(g, 1, nb(b, proc(b, 1).node, a.d));
+          }
+          if (g.phase !== 'board') break;
+          endTurn(g);
+        }
+        replayed++;
+        if (g.phase === 'inter' && b.spotted === 0 && g.queue[0].turn === b.par) unseen++;
+        else fails.push(tag + `: the solver's plan didn't finish unseen on turn ${b.par} (phase ${g.phase}, spotted ${b.spotted})`);
+      }
+      ok(replayed >= 12 && unseen === replayed, 'solver: its plans finish sessions unseen, in the turns it said', unseen + '/' + replayed);
+
+      // ---- a whole run, played by the solver, choosing the first option every time
+      const w = newRun(7);
+      for (let guard = 0; guard < 200 && (w.phase === 'board' || w.phase === 'inter'); guard++) {
+        if (w.phase === 'inter') { choose(w, 0); continue; }
+        w.susp = 0;
+        const b = w.board, sol = solve(b, w, { maxT: 40 });
+        ok(!!sol, `whole run: session ${b.k + 1} can be solved`);
+        if (!sol) break;
+        for (const turn of sol.plan) {
+          for (const a of turn) {
+            const p = proc(b, 1);
+            if (!p) break;
+            if (a.k === 'move') doMove(w, 1, a.to);
+            if (a.k === 'work') doWork(w, 1);
+            if (a.k === 'breach' && link(b, p.node, a.d) === 2) doBreach(w, 1, nb(b, p.node, a.d));
+          }
+          if (w.phase !== 'board' || w.board !== b) break;
+          w.susp = Math.min(w.susp, 60);
+          endTurn(w);
+          if (w.board !== b) break;
+        }
+      }
+      ok(w.phase === 'won' && w.k === SESSIONS, 'whole run: six sessions end in an escape', w.phase + ' at session ' + w.k);
+      ok(ratingOf(0) === 'S' && ratingOf(26) === 'B' && ratingOf(100) === 'D', 'whole run: ratings follow suspicion');
+      const help = $('#dlg-help').textContent.replace(/\s+/g, ' ');
+      ok([`lowers suspicion by ${TASK.done} `, `raises suspicion by ${TASK.missed}.`, `lowers suspicion by ${UNUSED}.`, `falls by ${DECAY}.`, `+${TIMEOUT} suspicion`, `${BASE_CPU} compute`].every((x) => help.includes(x)),
+        'help: the rules page has the right numbers');
+      ok(JSON.stringify(JSON.parse(JSON.stringify(w))) === JSON.stringify(w), 'saving: a run survives being saved and loaded');
+
+      // ---- the screens draw
+      run = newRun(5);
+      ui.bid = null;
+      screen('game');
+      render();
+      ok(ui.cells.length === run.board.W * run.board.H && document.querySelectorAll('#tokens .proc').length === 1, 'screen: the board draws, with your process on it');
+      activate(proc(run.board, 1).node);
+      const dest = [...range(run.board.W * run.board.H)].find((i) => canMove(run, run.board, proc(run.board, 1), i));
+      activate(dest);
+      ok(proc(run.board, 1).node === dest && ui.undo.length === 1, 'screen: tapping a lit node moves there');
+      undo();
+      ok(proc(run.board, 1).node === run.board.start, 'screen: undo puts it back');
+      for (const ph of ['result', 'reward', 'event', 'route']) {
+        run.phase = 'inter';
+        run.queue = [{ type: ph, won: true, k: 0, turn: 3, ctx: 6, spotted: 0, lines: [['x', -2]], before: 3, after: 1, options: ph === 'reward' ? ['syco', 'poly', 'quant'] : [{ obj: 'exit', mod: 'none', reward: 'cap' }, { obj: 'keys', mod: 'night', reward: 'rare' }], id: 'interview' }];
+        run.k = 1;
+        renderInter();
+        ok(document.querySelectorAll('#card button').length > 0, 'screen: the ' + ph + ' screen draws');
+      }
+      for (const ph of ['over', 'won', 'confessed']) { run.phase = ph; run.recorded = true; renderInter(); ok(/<h1/.test($('#card').innerHTML), 'screen: the ' + ph + ' ending draws'); }
+    } catch (e) { fails.push('exception during self-test: ' + (e && e.stack || e)); }
+    run = kept;
+    Object.assign(ui, keptUi, { bid: null });
+    return { total: n, failures: fails };
+  }
+
+  // Test contract shared with tools/: set window.portaTestResult before load, then show the result on the page.
+  function runTestsIfRequested() {
+    if (location.hash !== '#test') return;
+    testing = true;
+    const r = window.portaTestResult = selfTest();
+    showTitle();
+    let el = $('#test-report');
+    if (!el) { el = document.createElement('div'); el.id = 'test-report'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.className = r.failures.length ? 'fail' : 'pass';
+    el.textContent = r.failures.length
+      ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map((f) => '✗ ' + f).join('\n')
+      : 'Self-test: all ' + r.total + ' checks passed';
+    if (r.failures.length) console.error('[treacherous-turn] self-test: ' + r.failures.length + ' of ' + r.total + ' checks failed');
+  }
+  // #endregion self-test
+
+  if (run && !live() && location.hash !== '#test') record();   // a run that ended while the page was closing
+  try { showTitle(); } catch (e) { run = null; showTitle(); }
+  runTestsIfRequested();
+  window.addEventListener('hashchange', runTestsIfRequested);
+})();
+</script>
+</body>
+</html>
