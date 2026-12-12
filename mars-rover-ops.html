@@ -4,7 +4,7 @@
 
   An unofficial mission control for NASA's Perseverance rover in Jezero
   crater, built from real data: the mission clock, the communication
-  windows, the map, and driving the rover. Its cameras come next.
+  windows, the map, driving the rover, and the pictures it sends back.
 
   The clock runs in real time. The bar at the top shows Earth time (UTC, as
   year and day of year), the sol and the mission's local solar time (LMST,
@@ -50,6 +50,17 @@
   rover drives on schedule even if the page is closed. Zoom in close to see
   the rocks.
 
+  After each drive the rover takes the pictures the next one is planned
+  from: the front and rear Hazcams, and a Navcam panorama in five frames all
+  the way round. They come down on the relay passes like the rest of its
+  data, a small thumbnail of each first, and turn up under "Images" (a tab
+  of its own on a phone), named as the mission names its raw images. The
+  pictures it took at the landing spot, the afternoon before you took over,
+  come down first. Each picture is drawn in the browser, a band of rows
+  at a time, from the ground around the rover, as the real camera would
+  see it from where it sits on the rover, through its fisheye lens, in the
+  sunlight of the moment it was taken.
+
   What is real and what is modeled: the clocks, the light time and the
   positions of the Sun and Earth come from published algorithms (Mars24,
   JPL's approximate planetary orbits, the IAU rotation model of Mars) and
@@ -60,12 +71,18 @@
   simple models. The ground under the rover is the real elevation model,
   but the rocks are modeled, since orbital images can't show most of the
   ones a rover cares about. Wheel slip, driving speeds and the hazard
-  avoidance are simplified versions of the real ones.
+  avoidance are simplified versions of the real ones. The pictures are
+  rendered, not photographs: the lie of the land comes from the elevation
+  models and its shading from the orbital images, but the stones, the
+  texture of the soil and the rocks are modeled, and the rover is a
+  simplified one, without its arm. Their colors imitate the raw images,
+  which aren't white-balanced.
 
-  Needs a network connection for the map, the traverse and planning
-  drives. The clock and the windows work offline. The page only downloads
-  public data and sends nothing. The clock offset, map view, layer choices,
-  drive plan and sent drives are kept in this browser (localStorage).
+  Needs a network connection for the map, the traverse, planning drives and
+  drawing the pictures. The clock and the windows work offline. The page
+  only downloads public data and sends nothing. The clock offset, map view,
+  layer choices, drive plan, sent drives and the sol you took over are kept
+  in this browser (localStorage).
 
   Data: USGS Astrogeology Analysis Ready Data (CC0) of HiRISE (NASA/JPL/
   University of Arizona) and CTX (NASA/JPL/MSSS) images and elevation
@@ -82,7 +99,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://astrogeo-ard.s3.us-west-2.amazonaws.com https://trek.nasa.gov https://mars.nasa.gov; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mars Rover Ops</title>
-<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, maps streamed from real orbital data of Jezero crater, and drives planned over the real terrain.">
+<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, maps streamed from real orbital data of Jezero crater, and drives planned over the real terrain, and the rover's camera views drawn from it.">
 <style>
   :root {
     color-scheme: dark;
@@ -141,6 +158,26 @@
   #map-panel { grid-area: map; position: relative; overflow: hidden; padding: 0; background: #030507; }
   #comms-panel { grid-area: comms; }
   #timeline-panel { grid-area: tl; padding: 0; overflow: hidden; }
+  #cam-panel { grid-area: map; display: none; flex-direction: column; gap: 8px; }
+  @media (min-width: 900px) {
+    body[data-center="images"] #cam-panel { display: flex; }
+    body[data-center="images"] #map-panel { display: none; }
+  }
+  .cam-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cam-top h2 { margin: 0; }
+  .cam-view { position: relative; flex: 1 1 auto; min-height: 180px; background: #000; border: 1px solid var(--rule); }
+  #cam-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cam-over { position: absolute; left: 8px; bottom: 8px; margin: 0; padding: 2px 8px; border-radius: 3px; background: rgba(6, 9, 13, .8); font: 11px/1.4 var(--mono); color: var(--amber); max-width: calc(100% - 16px); }
+  .cam-over:empty { display: none; }
+  #cam-meta { flex: none; }
+  .strip { flex: none; display: flex; align-items: stretch; gap: 4px; list-style: none; margin: 0; padding: 0 0 4px; overflow-x: auto; }
+  .strip li { flex: none; display: flex; }
+  .strip .set { flex-direction: column; justify-content: center; padding: 0 4px 0 8px; border-left: 2px solid var(--rule); font: 11px/1.3 var(--mono); color: #fff; white-space: nowrap; }
+  .strip .set:first-child { border-left: 0; padding-left: 0; }
+  .strip .set span { color: var(--ink-3); font-size: 10px; }
+  .strip button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px; font: 10px/1.2 var(--mono); color: var(--ink-2); }
+  .strip canvas { display: block; width: 80px; height: 60px; background: #111; }
+  #cam-panel .note { flex: none; margin: 0; }
   #timeline { display: block; width: 100%; height: 100%; }
   #tabs { display: none; }
 
@@ -185,6 +222,7 @@
   #log .k-cmd { color: var(--amber); }
   #log .k-evr { color: #a6e3bf; }
   #log .k-evr-warn { color: var(--red); }
+  #log .k-img { color: var(--violet); }
   #log .lag { display: block; color: var(--ink-3); font: 10px/1.3 var(--mono); }
 
   /* Drive plan */
@@ -249,6 +287,7 @@
     #ops { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "main"; }
     #ops > .panel { grid-area: main; display: none; }
     body[data-tab="map"] #map-panel, body[data-tab="plan"] #plan-panel, body[data-tab="rover"] #rover-panel, body[data-tab="log"] #log-panel, body[data-tab="comms"] #comms-panel { display: block; }
+    body[data-tab="images"] #cam-panel { display: flex; }
     body[data-tab="comms"] #ops { grid-template-rows: 130px minmax(0, 1fr); grid-template-areas: "tl" "main"; }
     body[data-tab="comms"] #timeline-panel { display: block; grid-area: tl; }
     #tabs { display: flex; flex: none; gap: 1px; background: var(--rule); border-top: 1px solid var(--rule); padding-bottom: env(safe-area-inset-bottom); }
@@ -311,6 +350,7 @@
       <button type="button" id="go-real">Real rover</button>
       <button type="button" id="go-crater">Jezero</button>
       <button type="button" id="plan-mode" aria-pressed="false" title="Tap the map to add waypoints for the rover's next drive">Plan drive</button>
+      <button type="button" id="go-images" title="The pictures the rover has sent">Images</button>
     </div>
     <details class="layers" id="layers">
       <summary>Layers</summary>
@@ -331,6 +371,13 @@
     <div class="planbar" id="planbar" hidden><span id="pb-text"></span><button type="button" id="pb-undo">Undo</button><button type="button" id="pb-run">Simulate</button><button type="button" id="pb-send" class="primary">Send</button><button type="button" id="pb-done">Done</button></div>
     <div class="readout" id="readout"></div>
     <div class="attrib">HiRISE: NASA/JPL/UArizona · CTX: NASA/JPL/MSSS · processing: USGS Astrogeology (CC0) · Viking MDIM 2.1: NASA/USGS via Mars Trek · traverse: NASA/JPL-Caltech</div>
+  </section>
+  <section id="cam-panel" class="panel" aria-labelledby="cam-h">
+    <div class="cam-top"><h2 id="cam-h">Images <span id="cam-chip" class="chip asleep">—</span></h2><button type="button" id="cam-map">Map</button></div>
+    <div class="cam-view"><canvas id="cam-canvas" width="1280" height="960" role="img" aria-label="No image selected"></canvas><p class="cam-over" id="cam-over" role="status"></p></div>
+    <dl class="kv" id="cam-meta"></dl>
+    <ol class="strip" id="cam-strip" aria-label="Pictures on Earth, the latest drive's first"></ol>
+    <p class="note">Drawn here from the real elevation models and orbital images, the modeled rocks and a simplified rover, through each camera's real position, pointing and lens. Pictures of the real Perseverance's own come later.</p>
   </section>
   <section id="plan-panel" class="panel" aria-labelledby="plan-h">
     <h2 id="plan-h">Drive plan <span id="pl-chip" class="chip asleep">—</span></h2>
@@ -365,6 +412,7 @@
 </main>
 <nav id="tabs" aria-label="Panels">
   <button type="button" data-tab="map" aria-pressed="true">Map</button>
+  <button type="button" data-tab="images" id="tab-images" aria-pressed="false">Images</button>
   <button type="button" data-tab="plan" aria-pressed="false">Plan</button>
   <button type="button" data-tab="comms" aria-pressed="false">Comms</button>
   <button type="button" data-tab="rover" aria-pressed="false">Rover</button>
@@ -432,9 +480,12 @@ const lmst = (ms, lonE = SOL_LON) => mod(mtc(ms) + lonE / 15, 24);              
 const solAt = (ms) => Math.floor(msd(ms) + SOL_LON / 360) - SOL_BASE;
 const lmstToMs = (sol, h, lonE = SOL_LON) => msdToMs(sol + SOL_BASE + h / 24 - lonE / 360);
 const solStart = (sol) => lmstToMs(sol, 0);
-// The rover's spacecraft clock (SCLK) counts seconds from this moment.
-const SCLK_EPOCH = Date.UTC(2000, 0, 1, 11, 58, 55, 816);
-const sclkToMs = (s) => SCLK_EPOCH + s * 1000;
+// The rover's spacecraft clock (SCLK) counts seconds from 2000-01-01 11:58:55.816 UTC, nominally. In fact it runs
+// slow, about 0.7 s a day, and is now some 27 minutes behind: fitted to the time stamps of recent raw images, good
+// to a second or so this year.
+const SCLK_REF = Date.UTC(2026, 11, 11, 14, 14, 34, 321), SCLK_AT_REF = 850268929.763, SCLK_RATE = 1 - 0.708 / 86400;
+const sclkAt = (ms) => SCLK_AT_REF + (ms - SCLK_REF) / 1000 * SCLK_RATE;
+const sclkToMs = (s) => SCLK_REF + (s - SCLK_AT_REF) / SCLK_RATE * 1000;
 
 // The Sun as seen from Mars: areocentric solar longitude Ls, the equation of time and the subsolar latitude.
 const PBS = [[0.0071, 2.2353, 49.409], [0.0057, 2.7543, 168.173], [0.0039, 1.1177, 191.837], [0.0037, 15.7866, 21.736],
@@ -925,7 +976,7 @@ function terrainImage(kind, z, lv, vw, vh, nodata, kx) {
 // Tile caches. Bitmaps are drawn; elevation arrays are sampled for the readout and shaded on demand.
 const EMPTY = { empty: true };
 const bitmaps = new Map(), arrays = new Map(), arrayLoads = new Map(), failures = new Map();
-const BITMAP_LIMIT = 96, ARRAY_LIMIT = 32;
+const BITMAP_LIMIT = 96, ARRAY_LIMIT = 48;
 function lruGet(map, key) { const v = map.get(key); if (v !== undefined) { map.delete(key); map.set(key, v); } return v; }
 function lruPut(map, key, v, limit) {
   map.delete(key); map.set(key, v);
@@ -1069,14 +1120,16 @@ function loadState() {
     if (Number.isFinite(s.offset) && s.offset >= 0) clock.offset = s.offset;
     if (s.view && [s.view.X, s.view.Y, s.view.mpp].every(Number.isFinite)) Object.assign(view, { X: s.view.X, Y: s.view.Y, mpp: clamp(s.view.mpp, MPP_MIN, MPP_MAX) });
     if (s.layers) for (const k in layerOn) if (typeof s.layers[k] === 'boolean') layerOn[k] = s.layers[k];
-    if (['map', 'plan', 'comms', 'rover', 'log'].includes(s.tab)) tab = s.tab;
+    if (['map', 'images', 'plan', 'comms', 'rover', 'log'].includes(s.tab)) tab = s.tab;
+    if (['map', 'images'].includes(s.center)) center = s.center;
+    if (Number.isInteger(s.startSol)) startSol = s.startSol;
     if (s.plan) restorePlan(s.plan);
     if (Array.isArray(s.loads)) loads = s.loads.filter(validLoad);
   } catch (e) { warn('could not read saved state', e); }
 }
 function saveState() {
   if (!PERSIST) return;
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab, plan, loads })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab, center, startSol, plan, loads })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
 }
 function ensureSchedule(now) {
   if (sched && now > sched.t0 + 0.25 * SOL_MS && now < sched.t1 - 1.25 * SOL_MS) return;
@@ -1371,17 +1424,30 @@ function execTimes(arrive, p) {
 
 // A drive's data waits in the rover's memory and goes down through the relay orbiters on the next passes, most
 // important first and then oldest first, as far as each pass's data volume allows. A product can span passes, and is
-// on Earth when its last part is. For now each drive makes one product: its event reports and telemetry.
-let deliveryCache = null;
-const productsOf = (L) => [{ key: L.id + ':tlm', L, gen: L.res.end.t, mbit: 1.5, pri: 1 }];
+// on Earth when its last part is. Each drive makes its event reports and telemetry, then the pictures taken at its
+// end: a thumbnail of each, and then the full frames. Before the first drive there are the pictures the rover took
+// at its landing spot in the afternoon of the sol before you took over (startSol, kept with the rest of the state).
+let deliveryCache = null, deliveryProds = [], startSol = null;
+const productsOf = (L) => [{ key: L.id + ':tlm', L, gen: L.res.end.t, mbit: 1.5, pri: 1 }, ...imageProducts(L.res.end, L)];
+const imageProducts = (end, L) => imagesAt(end, L).flatMap((img) => [
+  { key: img.key + 't', L, gen: img.t, mbit: 0.04, pri: 2, img, thumb: true },
+  { key: img.key + 'f', L, gen: img.t, mbit: img.cam === 'NCAM' ? 3.2 : 2.8, pri: 3, img, thumb: false },
+]);
 function deliveries() {
   if (deliveryCache) return deliveryCache;
-  const prods = loads.flatMap(productsOf).sort((a, b) => a.gen - b.gen), out = new Map(), left = new Map(prods.map((p) => [p.key, p.mbit]));
+  if (startSol === null) startSol = solAt(clock.now()) - 1;
+  const landing = imageProducts({ ...HOME, t: lmstToMs(startSol, 13) }, null);
+  deliveryProds = landing.concat(loads.flatMap(productsOf)).sort((a, b) => a.gen - b.gen);
+  return (deliveryCache = planDownlink(deliveryProds, (sol) => solWindows(sol).passes));
+}
+// Which pass brings down each product ({ key, gen, mbit, pri }, oldest first), given the passes on each sol.
+function planDownlink(prods, passesOn) {
+  const out = new Map(), left = new Map(prods.map((p) => [p.key, p.mbit]));
   let first = 0;
   for (let sol = prods.length ? solAt(prods[0].gen) : 0, n = 0; out.size < prods.length && n < 400; sol++, n++) {
     while (out.has(prods[first].key)) first++;
     sol = Math.max(sol, solAt(prods[first].gen));   // nothing older is waiting, so skip to the sol of the next product
-    for (const ps of solWindows(sol).passes) {
+    for (const ps of passesOn(sol)) {
       let cap = ps.mbit;
       for (const p of prods.filter((q) => !out.has(q.key) && q.gen <= ps.start).sort((a, b) => a.pri - b.pri || a.gen - b.gen)) {
         const take = Math.min(cap, left.get(p.key));
@@ -1391,7 +1457,7 @@ function deliveries() {
       }
     }
   }
-  return (deliveryCache = out);
+  return out;
 }
 // What Earth has heard by `now`: the drives reported so far, with the pass that brought each down, and so the
 // rover's last reported pose.
@@ -1457,6 +1523,619 @@ function dropLoadsAfter(t) {
   loads = loads.filter((L) => L.sent <= t);
   if (loads.length !== n) { deliveryCache = null; preview = null; }
   return n - loads.length;
+}
+
+/* ===================== CAMERAS ===================== */
+// The rover's engineering cameras, from the camera models in NASA's raw image metadata: where each sits in the rover
+// frame (metres forward, right and up from the ground under the rover's centre) and where it points (degrees
+// clockwise from the rover's heading, and up from level). Their lenses are close to f-theta, the angle from the
+// axis in proportion to the distance from the image centre: 0.33 mrad a pixel for the Navcams and 0.46 for the
+// Hazcams on the full 5120 x 3840 sensor, which so spans 96 and 136 degrees. The rover usually sends a frame
+// downsampled 4x, 1280 x 960, and an 80 x 60 thumbnail first.
+const CAMS = {
+  NCAM: { name: 'Navcam left', id: 'NL', fov: 96 },
+  FHAZ: { name: 'Front Hazcam left', id: 'FL', fov: 136, pos: [1.104, -0.009, 0.729], az: -11, el: -25.7 },
+  RHAZ: { name: 'Rear Hazcam left', id: 'RL', fov: 136, pos: [-1.047, 0.467, 0.731], az: 179.7, el: -45.3 },
+};
+const IMG_W = 1280, IMG_H = 960, THUMB_W = 80, THUMB_H = 60;
+// The pictures the rover takes at the end of each drive, as Perseverance does to plan the next one: the front and
+// rear Hazcams, then a five-frame Navcam panorama all the way round, looking further down ahead than behind, as the
+// real ones do. [camera, azimuth, elevation, seconds after the drive, sequence]
+const DRIVE_IMAGES = [['FHAZ', 0, 0, 60, 'FHAZ00200'], ['RHAZ', 0, 0, 80, 'RHAZ00200'], ['NCAM', 0, -35, 120, 'NCAM00500'],
+  ['NCAM', 72, -32, 150, 'NCAM00500'], ['NCAM', 144, -25, 180, 'NCAM00500'], ['NCAM', 216, -23, 210, 'NCAM00500'], ['NCAM', 288, -30, 240, 'NCAM00500']];
+// The images taken after a drive that ended at `end` ({ t, x, y, hdg, site, drive }), named as the mission names
+// its raw images: camera, sol, SCLK, site and drive, sequence; F for a full frame and G (with T before the site) for
+// its thumbnail.
+function imagesAt(end, L) {
+  return DRIVE_IMAGES.map(([cam, az, el, dt, seq], i) => {
+    const t = end.t + dt * 1000, sclk = sclkAt(t), sol = solAt(t), C = CAMS[cam];
+    const stamp = '_' + pad(sol, 4) + '_' + pad(Math.floor(sclk), 10) + '_' + pad(Math.floor(sclk % 1 * 1000), 3) + 'ECM_', rmc = pad(end.site, 3) + pad(end.drive, 4) + seq;
+    return { key: (L ? L.id : 0) + ':img' + i, set: end.t, cam, az: C.pos ? C.az : az, el: C.pos ? C.el : el, t, sol, sclk, x: end.x, y: end.y, hdg: end.hdg, site: end.site, drive: end.drive, seq,
+      id: C.id + 'F' + stamp + 'N' + rmc + '_01_295J', thumbId: C.id + 'G' + stamp + 'T' + rmc + '_00_6I1J', drv: L ? L.name : null };
+  });
+}
+// The pictures Earth has by `now`, the latest drive's first and each drive's in the order taken, with the passes
+// that brought down each one's thumbnail and full frame.
+function imagesOnEarth(now) {
+  const d = deliveries(), by = new Map();
+  for (const p of deliveryProds) {
+    const ps = p.img && d.get(p.key);
+    if (!ps || ps.onEarth > now) continue;
+    if (!by.has(p.img.key)) by.set(p.img.key, { img: p.img, thumb: null, full: null });
+    by.get(p.img.key)[p.thumb ? 'thumb' : 'full'] = ps;
+  }
+  return [...by.values()].sort((a, b) => b.img.set - a.img.set || a.img.t - b.img.t);
+}
+// The Navcams ride on the mast head, which turns about an axis near the front right corner of the deck.
+const navcamPos = (az) => { const c = Math.cos(az * DEG), s = Math.sin(az * DEG); return [0.8 + 0.12 * c + 0.21 * s, 0.55 + 0.12 * s - 0.21 * c, 1.87]; };
+
+// The rover's axes in the site frame (x north, y east, z up) for a heading, a pitch (nose up) and a roll (right
+// side up), in degrees.
+function roverAxes(hdg, pitch = 0, roll = 0) {
+  const h = hdg * DEG, p = pitch * DEG, r = roll * DEG, cp = Math.cos(p), sp = Math.sin(p), cr = Math.cos(r), sr = Math.sin(r);
+  const f0 = [Math.cos(h), Math.sin(h), 0], r0 = [-Math.sin(h), Math.cos(h), 0], u1 = [-f0[0] * sp, -f0[1] * sp, cp];
+  return { f: [f0[0] * cp, f0[1] * cp, sp], r: [r0[0] * cr + u1[0] * sr, r0[1] * cr + u1[1] * sr, u1[2] * sr], u: [u1[0] * cr - r0[0] * sr, u1[1] * cr - r0[1] * sr, u1[2] * cr] };
+}
+// Where a camera is and where it looks, in the site frame, on a rover at { x, y, z, hdg, pitch, roll } (z is the
+// ground under its centre): the boresight b, and the directions of the image's right and down.
+function cameraView(cam, pose, az, el, w = IMG_W, h = IMG_H) {
+  const C = CAMS[cam], ax = roverAxes(pose.hdg, pose.pitch || 0, pose.roll || 0);
+  if (C.pos) { az = C.az; el = C.el; }
+  const p = C.pos || navcamPos(az), a = az * DEG, e = el * DEG;
+  const at = (k0, k1, k2) => [0, 1, 2].map((i) => ax.f[i] * k0 + ax.r[i] * k1 + ax.u[i] * k2);
+  const o = at(p[0], p[1], p[2]), b = at(Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e)), rt = at(-Math.sin(a), Math.cos(a), 0);
+  const dn = [rt[1] * b[2] - rt[2] * b[1], rt[2] * b[0] - rt[0] * b[2], rt[0] * b[1] - rt[1] * b[0]];
+  return { cam, pose, ax, az, el, w, h, o: [pose.x + o[0], pose.y + o[1], pose.z + o[2]], b, rt, dn, f: w / 2 / (C.fov / 2 * DEG) };
+}
+function pixelRay(cv, px, py, out) {   // the unit direction through a point of the image (pixel centres at +0.5)
+  const dx = px - cv.w / 2, dy = py - cv.h / 2, r = Math.hypot(dx, dy), s = r > 0 ? Math.sin(r / cv.f) / r : 1 / cv.f, c = Math.cos(r / cv.f);
+  for (let i = 0; i < 3; i++) out[i] = cv.b[i] * c + (cv.rt[i] * dx + cv.dn[i] * dy) * s;
+  return out;
+}
+function projectDir(cv, d) {   // where a direction falls in the image
+  const c = dot(d, cv.b), x = dot(d, cv.rt), y = dot(d, cv.dn), s = Math.hypot(x, y), r = Math.atan2(s, c) * cv.f;
+  return s > 0 ? [cv.w / 2 + x / s * r, cv.h / 2 + y / s * r] : [cv.w / 2, cv.h / 2];
+}
+
+// The ground around the rover for rendering: elevation (m) and brightness (0-1) on three nested grids of nodes,
+// 0.25 m apart out to 40 m, 2 m out to 640 m and 40 m out to 16 km, each from the sharpest data there; and the
+// modeled rocks out to 40 m. Beyond 16 km there is only sky: the crater rim is about that far, west.
+const SCENE_GRIDS = [[0.25, 40], [2, 640], [40, 16000]], ROCK_VIEW = 40;
+async function buildScene(x, y) {
+  const grids = [];
+  for (const [s, half] of SCENE_GRIDS) {
+    const n = Math.round(2 * half / s) + 1, g = { s, half, n, x0: x - half, y0: y - half, h: new Float32Array(n * n).fill(NaN), a: new Float32Array(n * n).fill(NaN) };
+    await fillGrid(g, g.h, DTMS.filter((D) => D.ready), null);
+    await fillGrid(g, g.a, IMAGES.filter((L) => L.ready && L.cog).sort((p, q) => p.rank - q.rank), true);
+    grids.push(g);
+  }
+  // Where there's no data, carry the nearest elevation across; with none at all, it's flat.
+  const base = grids.map((g) => fillGaps(g.h, g.n)).find(Number.isFinite);
+  if (!Number.isFinite(base)) throw new Error("there's no elevation model here");
+  for (const g of grids) { if (!Number.isFinite(g.h[0])) g.h.fill(base); fillGaps(g.a, g.n); if (!Number.isFinite(g.a[0])) g.a.fill(0.5); }
+  const sc = { cx: x, cy: y, grids, zMax: -Infinity };
+  for (const g of grids) for (let i = 0; i < g.h.length; i++) if (g.h[i] > sc.zMax) sc.zMax = g.h[i];
+  sceneRocks(sc);
+  return sc;
+}
+// Fills the empty nodes of a grid from the sources in turn, bilinearly from each one's level nearest the spacing.
+// Image brightness is scaled by the image's contrast stretch.
+async function fillGrid(g, out, sources, image) {
+  for (const S of sources) {
+    const k = levelFor(S.levels, g.s), lv = S.levels[k], st = image ? S.stretch : null, nodata = S.cog.nodata;
+    const X0 = ROVER.X + g.y0 / SITE_K, X1 = ROVER.X + (g.y0 + (g.n - 1) * g.s) / SITE_K, Y0 = ROVER.Y + g.x0, Y1 = ROVER.Y + g.x0 + (g.n - 1) * g.s;
+    if (X1 < S.bounds.left || X0 > S.bounds.right || Y1 < S.bounds.bottom || Y0 > S.bounds.top) continue;
+    let empty = false;
+    for (let i = 0; i < out.length && !empty; i++) empty = out[i] !== out[i];
+    if (!empty) return;
+    const tx0 = clamp(Math.floor((X0 - lv.x0) / lv.px / lv.tw), 0, lv.across - 1), tx1 = clamp(Math.floor((X1 - lv.x0) / lv.px / lv.tw), 0, lv.across - 1);
+    const ty0 = clamp(Math.floor((lv.y0 - Y1) / lv.py / lv.th), 0, lv.down - 1), ty1 = clamp(Math.floor((lv.y0 - Y0) / lv.py / lv.th), 0, lv.down - 1);
+    const nx = tx1 - tx0 + 1, tiles = await Promise.all(Array.from({ length: nx * (ty1 - ty0 + 1) }, (_, q) => dtmArray(S, k, tx0 + q % nx, ty0 + Math.floor(q / nx))));
+    const px = (c, r) => {
+      if (c < 0 || r < 0 || c >= lv.w || r >= lv.h) return NaN;
+      const tx = Math.floor(c / lv.tw), ty = Math.floor(r / lv.th);
+      if (tx < tx0 || tx > tx1 || ty < ty0 || ty > ty1) return NaN;
+      const t = tiles[(ty - ty0) * nx + tx - tx0], v = t ? t[(r - ty * lv.th) * lv.tw + c - tx * lv.tw] : NaN;
+      return validValue(v, nodata) ? v : NaN;
+    };
+    for (let i = 0; i < g.n; i++) {
+      const row = (lv.y0 - Y0 - i * g.s) / lv.py - 0.5, r = Math.floor(row), fy = row - r;
+      for (let j = 0, o = i * g.n; j < g.n; j++, o++) {
+        if (out[o] === out[o]) continue;
+        const col = (X0 + j * g.s / SITE_K - lv.x0) / lv.px - 0.5, c = Math.floor(col), fx = col - c;
+        let v = (px(c, r) * (1 - fx) + px(c + 1, r) * fx) * (1 - fy) + (px(c, r + 1) * (1 - fx) + px(c + 1, r + 1) * fx) * fy;
+        if (v !== v) v = px(Math.round(col), Math.round(row));   // at the edge of the data, the nearest post
+        if (v === v) out[o] = st ? clamp((v - st.lo) / (st.hi - st.lo), 0, 1.2) : v;
+      }
+    }
+  }
+}
+// Fills a grid's empty nodes from the nearest full one along its row, then its column; returns a sample value, or
+// NaN if the grid is empty.
+function fillGaps(a, n) {
+  let any = NaN;
+  const sweep = (start, step, count) => {
+    let last = NaN;
+    for (let k = 0, o = start; k < count; k++, o += step) { if (a[o] === a[o]) last = a[o]; else if (last === last) a[o] = last; }
+    last = NaN;
+    for (let k = count - 1, o = start + step * (count - 1); k >= 0; k--, o -= step) { if (a[o] === a[o]) last = a[o]; else if (last === last) a[o] = last; }
+  };
+  for (let i = 0; i < n; i++) sweep(i * n, 1, n);
+  for (let j = 0; j < n; j++) sweep(j, n, n);
+  for (let i = 0; i < a.length; i += 997) if (a[i] === a[i]) { any = a[i]; break; }
+  return any;
+}
+// The rocks near the rover: the drive model's out to 40 m and, within 20 m, smaller stones that don't matter to the
+// wheels but are most of what a camera sees.
+const STONE_VIEW = 20, STONE_P = 0.3;
+function sceneRocks(sc) {
+  const list = [], m = ROCK_VIEW + 2;
+  for (let i = Math.floor((sc.cx - m) / ROCK_CELL); i <= Math.floor((sc.cx + m) / ROCK_CELL); i++) {
+    for (let j = Math.floor((sc.cy - m) / ROCK_CELL); j <= Math.floor((sc.cy + m) / ROCK_CELL); j++) {
+      const k = rockInCell(i, j);
+      if (k && Math.abs(k.x - sc.cx) < ROCK_VIEW && Math.abs(k.y - sc.cy) < ROCK_VIEW) list.push(k);
+    }
+  }
+  for (let i = Math.floor(sc.cx - STONE_VIEW); i < sc.cx + STONE_VIEW; i++) {
+    for (let j = Math.floor(sc.cy - STONE_VIEW); j < sc.cy + STONE_VIEW; j++) {
+      if (hash3(i, j, 61) >= STONE_P) continue;
+      const x = i + hash3(i, j, 62), y = j + hash3(i, j, 63), d = Math.min(ROCK_MIN, 0.05 / Math.sqrt(1 - hash3(i, j, 64)));
+      if (Math.hypot(x, y) >= SCOUR) list.push({ x, y, d, h: d * (0.3 + 0.25 * hash3(i, j, 65)) });
+    }
+  }
+  sc.rocks = rockSet(list, sc.cx, sc.cy, (x, y) => groundAt(sc, x, y));
+}
+// Each rock is a convex block: a squashed ellipsoid of its width and height, cut by a dozen planes so it has the
+// flat faces and sharp edges of broken rock. Stored as planes n.(p - c) <= cut about its centre c on the ground,
+// with a bounding sphere, and a grid of 1 m cells listing the rocks over each one, for tracing rays through.
+const ROCK_PLANES = 12;
+function rockSet(list, cx, cy, zAt) {
+  const m = ROCK_VIEW + 2, N = 2 * m, n = list.length, cells = Array.from({ length: N * N }, () => []);
+  const R = { n, N, x0: cx - m, y0: cy - m, x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n), h: new Float32Array(n), cz: new Float32Array(n), br: new Float32Array(n), tone: new Float32Array(n), pl: new Float32Array(n * ROCK_PLANES * 4) };
+  list.forEach((k, q) => {
+    const rand = rng(hash3(Math.round(k.x * 1000), Math.round(k.y * 1000), 50) * 4294967296);
+    const h = k.h, e = 0.3 * rand(), th = 2 * Math.PI * rand(), a = k.d / 2 * (1 + e), b = k.d / 2 * (1 - e), ct = Math.cos(th), st = Math.sin(th);
+    let p = q * ROCK_PLANES * 4;
+    const plane = (az, el, cut) => {
+      const nx = Math.cos(el) * Math.cos(az), ny = Math.cos(el) * Math.sin(az), nz = Math.sin(el);
+      R.pl[p++] = nx; R.pl[p++] = ny; R.pl[p++] = nz; R.pl[p++] = cut * Math.hypot(a * (nx * ct + ny * st), b * (ny * ct - nx * st), h * nz);
+    };
+    plane(0, -Math.PI / 2, 0.35);                                   // the base, under the ground
+    plane(2 * Math.PI * rand(), Math.PI / 2 - 0.35 * rand(), 0.92);   // the top
+    const a0 = 2 * Math.PI * rand();
+    for (let i = 0; i < 6; i++) plane(a0 + (i + 0.35 * (rand() - 0.5)) * Math.PI / 3, 0.45 * rand(), 0.84 + 0.12 * rand());
+    for (let i = 0; i < 4; i++) plane(a0 + (i + 0.5 + 0.4 * (rand() - 0.5)) * Math.PI / 2, 0.6 + 0.5 * rand(), 0.86 + 0.1 * rand());
+    const reach = 1.65 * Math.max(a, b);
+    R.x[q] = k.x; R.y[q] = k.y; R.z[q] = zAt(k.x, k.y); R.h[q] = h; R.cz[q] = 0.325 * h; R.br[q] = Math.hypot(reach, 0.675 * h); R.tone[q] = 0.75 + 0.5 * rand();
+    for (let i = Math.floor(k.x - reach - R.x0); i <= Math.floor(k.x + reach - R.x0); i++) {
+      for (let j = Math.floor(k.y - reach - R.y0); j <= Math.floor(k.y + reach - R.y0); j++) if (i >= 0 && j >= 0 && i < N && j < N) cells[i * N + j].push(q);
+    }
+  });
+  R.start = new Int32Array(N * N + 1); R.list = new Int32Array(cells.reduce((s, c) => s + c.length, 0));
+  for (let c = 0, p = 0; c < N * N; c++) { R.start[c] = p; for (const q of cells[c]) R.list[p++] = q; }
+  R.start[N * N] = R.list.length;
+  return R;
+}
+// Where a ray (origin o, unit direction d) first meets rock q, nearer than tMax, or Infinity; the face it meets is
+// left in rockFace.
+let rockFace = -1;
+function rockHit(R, q, ox, oy, oz, dx, dy, dz, tMax) {
+  const ux = ox - R.x[q], uy = oy - R.y[q], uz = oz - R.z[q], wz = uz - R.cz[q], b = ux * dx + uy * dy + wz * dz, c = ux * ux + uy * uy + wz * wz - R.br[q] * R.br[q];
+  if (c > 0 && (b > 0 || b * b < c)) return Infinity;   // it misses the bounding sphere
+  const P = R.pl;
+  let tn = -Infinity, tf = tMax, face = -1;
+  for (let k = 0, p = q * ROCK_PLANES * 4; k < ROCK_PLANES; k++, p += 4) {
+    const dn = P[p] * dx + P[p + 1] * dy + P[p + 2] * dz, dist = P[p + 3] - (P[p] * ux + P[p + 1] * uy + P[p + 2] * uz);
+    if (dn < 0) { const t = dist / dn; if (t > tn) { tn = t; face = k; } } else if (dn > 0) { const t = dist / dn; if (t < tf) tf = t; } else if (dist < 0) return Infinity;
+    if (tn > tf) return Infinity;
+  }
+  if (tn <= 0) return Infinity;
+  rockFace = face;
+  return tn;
+}
+// Ground elevation at a point, from the sharpest grid there, dropping with Mars's curvature away from the rover.
+function groundAt(sc, x, y) {
+  const dx = x - sc.cx, dy = y - sc.cy;
+  for (let k = 0; k < 3; k++) {
+    const g = sc.grids[k], fi = (dx + g.half) / g.s, fj = (dy + g.half) / g.s;
+    if (fi < 0 || fj < 0 || fi >= g.n - 1 || fj >= g.n - 1) continue;
+    const i = Math.floor(fi), j = Math.floor(fj), a = fi - i, b = fj - j, o = i * g.n + j, h = g.h, n = g.n;
+    return (h[o] * (1 - b) + h[o + 1] * b) * (1 - a) + (h[o + n] * (1 - b) + h[o + n + 1] * b) * a - (k ? (dx * dx + dy * dy) / (2 * R_MARS) : 0);
+  }
+  return NaN;
+}
+function brightnessAt(sc, x, y) {   // the orbital image's brightness, 0-1
+  const dx = x - sc.cx, dy = y - sc.cy;
+  for (let k = 0; k < 3; k++) {
+    const g = sc.grids[k], fi = (dx + g.half) / g.s, fj = (dy + g.half) / g.s;
+    if (fi < 0 || fj < 0 || fi >= g.n - 1 || fj >= g.n - 1) continue;
+    const i = Math.floor(fi), j = Math.floor(fj), a = fi - i, b = fj - j, o = i * g.n + j, h = g.a, n = g.n;
+    return (h[o] * (1 - b) + h[o + 1] * b) * (1 - a) + (h[o + n] * (1 - b) + h[o + n + 1] * b) * a;
+  }
+  return 0.5;
+}
+// A terrain-only scene for the self-test: z(x, y) on the same grids, with brightness 0.5 and no rocks unless given.
+function syntheticScene(z, rocks = []) {
+  const grids = SCENE_GRIDS.map(([s, half]) => {
+    const n = Math.round(2 * half / s) + 1, g = { s, half, n, x0: -half, y0: -half, h: new Float32Array(n * n), a: new Float32Array(n * n).fill(0.5) };
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g.h[i * n + j] = z(-half + i * s, -half + j * s);
+    return g;
+  });
+  const sc = { cx: 0, cy: 0, grids, zMax: Math.max(...grids.map((g) => g.h.reduce((m, v) => Math.max(m, v), -Infinity))) };
+  sc.rocks = rockSet(rocks.map((k) => ({ h: k.d / 2, ...k })), 0, 0, z);
+  return sc;
+}
+
+// The rover's own body in the rover frame, for the parts a camera sees and the shadows they cast, as simplified
+// boxes and cylinders: the body, with a lip over the front Hazcams and some equipment on its deck; the rocker-bogie
+// suspension; the six wheels (0.525 m across, 0.4 m wide); the mast and its head; and the power source at the back.
+const WHEEL_R = 0.2625, WHEEL_HALF = 0.2, RTG = { x0: -1.0, z0: 1.0, x1: -1.55, z1: 1.35, r: 0.3 };
+const ROVER_BOX = [-1.95, 1.6, -1.4, 1.4, -0.05, 2.05];
+const BOXES = [   // [x0, x1, y0, y1, z0, z1, part]
+  [-1.0, 0.95, -0.75, 0.75, 0.62, 1.12, 'deck'], [0.95, 1.45, -0.7, 0.7, 0.86, 1.12, 'body'],
+  [-0.35, 0.25, -0.62, -0.12, 1.12, 1.34, 'box'], [-0.9, -0.45, 0.12, 0.62, 1.12, 1.24, 'dark'],
+  [0.3, 0.7, -0.6, -0.25, 1.12, 1.2, 'foil'], [-0.8, -0.74, -0.7, -0.28, 1.12, 1.52, 'dark'],
+];
+for (const s of [-1, 1]) {   // a beam down each side, and a leg down to each wheel
+  const y0 = s < 0 ? -0.95 : 0.87;
+  BOXES.push([-1.3, 1.3, y0, y0 + 0.08, 0.5, 0.58, 'arm']);
+  for (const [wf, wr] of WHEELS) if (wr * s > 0) BOXES.push([wf - 0.045, wf + 0.045, y0, y0 + 0.08, WHEEL_R, 0.5, 'arm']);
+}
+const POSTS = [[0.8, 0.55, 0.06, 1.12, 1.76, 'mast'], [0.8, 0.55, 0.25, 1.76, 2.0, 'head']];   // upright: [x, y, r, z0, z1, part]
+const RTG_L = Math.hypot(RTG.x1 - RTG.x0, RTG.z1 - RTG.z0), RTG_U = [(RTG.x1 - RTG.x0) / RTG_L, (RTG.z1 - RTG.z0) / RTG_L];
+let spanIn = 0, spanOut = 0, spanAxis = -1;
+function boxSpan(o, d, B) {   // where a ray enters and leaves a box [x0, x1, y0, y1, z0, z1], or false if it misses
+  spanIn = -Infinity; spanOut = Infinity; spanAxis = -1;
+  for (let i = 0; i < 3; i++) {
+    const lo = B[2 * i], hi = B[2 * i + 1];
+    if (Math.abs(d[i]) < 1e-12) { if (o[i] < lo || o[i] > hi) return false; continue; }
+    const a = (lo - o[i]) / d[i], b = (hi - o[i]) / d[i];
+    if (Math.min(a, b) > spanIn) { spanIn = Math.min(a, b); spanAxis = i; }
+    spanOut = Math.min(spanOut, Math.max(a, b));
+  }
+  return spanIn <= spanOut;
+}
+function take(hit, t, nx, ny, nz, part, w = -1) {
+  if (t > 1e-4 && t < hit.t) { hit.t = t; hit.n[0] = nx; hit.n[1] = ny; hit.n[2] = nz; hit.part = part; hit.w = w; }
+}
+// The first hit of a ray (origin o, direction d, in the rover frame) on the rover, from outside, written into `hit`
+// ({ t, n: [x, y, z], part, w: the wheel }), or false. Allocates nothing, since it runs for every pixel.
+function hitRover(o, d, tMax, hit) {
+  if (!boxSpan(o, d, ROVER_BOX) || spanOut < 0 || spanIn > tMax) return false;
+  hit.t = tMax; hit.part = null;
+  for (const B of BOXES) if (boxSpan(o, d, B)) take(hit, spanIn, spanAxis === 0 ? -Math.sign(d[0]) : 0, spanAxis === 1 ? -Math.sign(d[1]) : 0, spanAxis === 2 ? -Math.sign(d[2]) : 0, B[6]);
+  // The wheels: cylinders across the rover, with their flat faces.
+  for (let w = 0; w < 6; w++) {
+    const wf = WHEELS[w][0], wr = WHEELS[w][1], ox = o[0] - wf, oz = o[2] - WHEEL_R, a = d[0] * d[0] + d[2] * d[2];
+    if (a > 1e-12) {
+      const b = ox * d[0] + oz * d[2], c = ox * ox + oz * oz - WHEEL_R * WHEEL_R, disc = b * b - a * c;
+      if (disc >= 0) {
+        const t = (-b - Math.sqrt(disc)) / a;
+        if (Math.abs(o[1] + t * d[1] - wr) <= WHEEL_HALF) take(hit, t, (ox + t * d[0]) / WHEEL_R, 0, (oz + t * d[2]) / WHEEL_R, 'wheel', w);
+      }
+    }
+    if (Math.abs(d[1]) > 1e-12) {
+      const side = d[1] > 0 ? -1 : 1, t = (wr + side * WHEEL_HALF - o[1]) / d[1], x = ox + t * d[0], z = oz + t * d[2];
+      if (x * x + z * z <= WHEEL_R * WHEEL_R) take(hit, t, 0, side, 0, 'hub', w);
+    }
+  }
+  // The mast and its head: upright cylinders.
+  for (const [px, py, r, z0, z1, part] of POSTS) {
+    const ox = o[0] - px, oy = o[1] - py, a = d[0] * d[0] + d[1] * d[1];
+    if (a > 1e-12) {
+      const b = ox * d[0] + oy * d[1], c = ox * ox + oy * oy - r * r, disc = b * b - a * c;
+      if (disc >= 0) { const t = (-b - Math.sqrt(disc)) / a, z = o[2] + t * d[2]; if (z >= z0 && z <= z1) take(hit, t, (ox + t * d[0]) / r, (oy + t * d[1]) / r, 0, part); }
+    }
+    if (d[2] !== 0) {
+      const t = ((d[2] > 0 ? z0 : z1) - o[2]) / d[2], x = ox + t * d[0], y = oy + t * d[1];
+      if (x * x + y * y <= r * r) take(hit, t, 0, 0, d[2] > 0 ? -1 : 1, part);
+    }
+  }
+  // The power source: a cylinder angled up and back.
+  const ux = RTG_U[0], uz = RTG_U[1], wx = o[0] - RTG.x0, wy = o[1], wz = o[2] - RTG.z0, dw = d[0] * ux + d[2] * uz, ww = wx * ux + wz * uz;
+  const px = d[0] - dw * ux, py = d[1], pz = d[2] - dw * uz, qx = wx - ww * ux, qy = wy, qz = wz - ww * uz;
+  const a = px * px + py * py + pz * pz, b = px * qx + py * qy + pz * qz, c = qx * qx + qy * qy + qz * qz - RTG.r * RTG.r, disc = b * b - a * c;
+  if (a > 1e-12 && disc >= 0) {
+    const t = (-b - Math.sqrt(disc)) / a, along = ww + t * dw;
+    if (along >= 0 && along <= RTG_L) take(hit, t, (qx + t * px) / RTG.r, (qy + t * py) / RTG.r, (qz + t * pz) / RTG.r, 'rtg');
+  }
+  return hit.part !== null;
+}
+
+// Sunlight at the rover. Dust dims and reddens the direct beam and scatters it into the sky, which lights shadows
+// a reddish brown. The camera's exposure is set so level, sunlit ground looks much the same at any hour, as far as
+// its longest exposure allows. The colors are those of the rover's raw images, which aren't white-balanced: the
+// soil comes out khaki and the sky a pale olive.
+function lightAt(t) {
+  const sun = sunAltAz(t, ROVER), el = sun.alt * DEG, az = sun.az * DEG, mu = Math.sin(el);
+  const dir = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), mu], beam = mu > 0 ? Math.exp(-0.6 / Math.max(mu, 0.05)) : 0;
+  const sky = 0.02 + 0.13 * Math.max(0, mu + 0.1), flat = beam * Math.max(mu, 0) + sky;
+  const warm = clamp(mu / 0.6, 0, 1);
+  return { sun, dir, beam, sky, k: 1 / Math.max(flat, 0.1), sunCol: [1, 0.88 + 0.08 * warm, 0.74 + 0.16 * warm], day: clamp((sun.alt + 6) / 8, 0, 1) };
+}
+// The sky's color in a direction: lighter toward the horizon, with a pale glow around the Sun.
+function skyColor(L, d, out) {
+  const k = Math.pow(Math.max(0, d[2]), 0.55), g = Math.acos(clamp(dot(d, L.dir), -1, 1));
+  const glow = 0.5 * Math.exp(-g / 0.12) + 0.2 * Math.exp(-g / 0.5), disc = g < 0.0035 ? 8 : 0;
+  out[0] = (0.56 * (1 - k) + 0.24 * k + glow * 0.9 + disc) * L.day;
+  out[1] = (0.56 * (1 - k) + 0.24 * k + glow * 0.93 + disc) * L.day;
+  out[2] = (0.31 * (1 - k) + 0.135 * k + glow * 0.84 + disc) * L.day;
+  return out;
+}
+
+// Value noise in [-1, 1], with its gradient added into g (scaled by `amp`). For the ground's fine texture, which
+// the orbital data is far too coarse to show.
+function vnoise(x, y, s, amp, g) {
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = hash3(i, j, s), b = hash3(i + 1, j, s), c = hash3(i, j + 1, s), d = hash3(i + 1, j + 1, s), e = a - b - c + d;
+  if (g) { g[0] += amp * 12 * fx * (1 - fx) * (b - a + e * uy); g[1] += amp * 12 * fy * (1 - fy) * (c - a + e * ux); }
+  return 2 * (a + (b - a) * ux + (c - a) * uy + e * ux * uy) - 1;
+}
+
+// Renders a camera's view: rays from each pixel, traced over the elevation grids, the rocks and the rover, lit
+// by the Sun and the sky. `job` keeps its place so a big image can be drawn a band of rows at a time: rows go
+// bottom up, and each column starts its search near where the pixel below met the ground, since a ray above can't
+// meet it much nearer.
+function startRender(sc, cv, t, keep) {
+  const job = { sc, cv, L: lightAt(t), row: cv.h - 1, tPrev: new Float32Array(cv.w), img: new ImageData(cv.w, cv.h), hz: horizonFor(sc, cv) };
+  if (keep) { job.depth = new Float32Array(cv.w * cv.h); job.what = new Uint8Array(cv.w * cv.h); }
+  return job;
+}
+// For each 0.5 degrees of azimuth, the highest elevation angle at which the camera can see any ground: a ray above
+// it is sky, without tracing it. Each node of the outer grids counts over the width of its cell, as near as the
+// cell's near edge where the ground rises above the camera.
+const HZ_BINS = 720;
+function horizonFor(sc, cv) {
+  const hz = new Float32Array(HZ_BINS).fill(-2), [ox, oy, oz] = cv.o;
+  for (let k = 1; k < 3; k++) {
+    const g = sc.grids[k], inner = sc.grids[k - 1].half - 2 * sc.grids[k - 1].s;
+    for (let i = 0; i < g.n; i++) {
+      const xs = g.x0 + i * g.s, x = xs - ox, inX = Math.abs(xs - sc.cx) < inner;
+      for (let j = 0, o = i * g.n; j < g.n; j++, o++) {
+        const ys = g.y0 + j * g.s;
+        if (inX && Math.abs(ys - sc.cy) < inner) continue;
+        const y = ys - oy, d = Math.hypot(x, y), up = g.h[o] - oz - d * d / (2 * R_MARS);
+        const a = Math.atan(up / (up > 0 ? Math.max(d - 1.5 * g.s, 0.5) : d + 1.5 * g.s));
+        const spread = Math.min(60, Math.ceil(1.6 * g.s / d * RAD / 0.5) + 1), b = Math.floor(mod(Math.atan2(y, x) * RAD, 360) / 0.5);
+        for (let q = -spread; q <= spread; q++) { const m = (b + q + HZ_BINS) % HZ_BINS; if (a > hz[m]) hz[m] = a; }
+      }
+    }
+  }
+  // Anything nearer, rocks included, is lumped together.
+  let near = -2;
+  const g = sc.grids[0];
+  for (let i = 0; i < g.n; i++) for (let j = 0; j < g.n; j++) {
+    const d = Math.hypot(g.x0 + i * g.s - ox, g.y0 + j * g.s - oy);
+    if (d > 1) near = Math.max(near, Math.atan((g.h[i * g.n + j] + ROCK_MAX / 2 + 0.1 - oz) / (d - 0.8)));
+  }
+  for (let m = 0; m < HZ_BINS; m++) hz[m] = Math.max(hz[m], near) + 0.004;
+  return hz;
+}
+function renderRows(job, rows) {
+  const { sc, cv, L, img, tPrev } = job, R = sc.rocks, W = cv.w, H = cv.h, px = img.data, d = [0, 0, 0], c = [0, 0, 0], sky = [0, 0, 0], hd = [0, 0, 0];
+  const [ox, oy, oz] = cv.o, pose = cv.pose, ax = cv.ax, toRover = (v, out) => { out[0] = dot(v, ax.f); out[1] = dot(v, ax.r); out[2] = dot(v, ax.u); return out; };
+  const oRel = toRover([ox - pose.x, oy - pose.y, oz - pose.z], [0, 0, 0]), dR = [0, 0, 0], hit = { t: 0, n: [0, 0, 0], part: null }, tested = new Int32Array(R.n).fill(-1);
+  const rDiag = Math.hypot(W, H) / 2 / cv.f, fp = 1 / cv.f;   // the widest angle, and a pixel's footprint per metre of range
+  let ray = 0;
+  for (let n = 0; n < rows && job.row >= 0; n++, job.row--) {
+    const v = job.row;
+    for (let u = 0; u < W; u++) {
+      pixelRay(cv, u + 0.5, v + 0.5, d);
+      ray++;
+      let tHit = Infinity, what = 0, rock = -1, face = -1;
+      // The rover's own body.
+      if (hitRover(oRel, toRover(d, dR), 6, hit)) { tHit = hit.t; what = 3; }
+      // The ground and the rocks, unless the ray clears every horizon.
+      const bin = Math.floor(mod(Math.atan2(d[1], d[0]) * RAD, 360) / 0.5) % HZ_BINS;
+      if (Math.asin(clamp(d[2], -1, 1)) <= job.hz[bin]) {
+        let t = tPrev[u] > 0 ? tPrev[u] * 0.85 : 0.05, prevT = t, tg = Infinity;
+        const slow = 1 + Math.max(0, -d[2]);
+        for (let s = 0; s < 6000 && t < tHit; s++) {
+          const z = oz + d[2] * t, gz = groundAt(sc, ox + d[0] * t, oy + d[1] * t);
+          if (gz !== gz) break;
+          const clear = z - gz;
+          if (clear < 0) {
+            if (s === 0 && t > 0.05) { t = 0.05; prevT = t; continue; }   // the guess started underground
+            let a = prevT, b = t;
+            for (let q = 0; q < 7; q++) { const m = (a + b) / 2; if (oz + d[2] * m < groundAt(sc, ox + d[0] * m, oy + d[1] * m)) b = m; else a = m; }
+            tg = b;
+            break;
+          }
+          if (d[2] > 0 && z > sc.zMax + 1) break;
+          prevT = t;
+          t += Math.max(clear / slow, 0.004 * t + 0.01);
+        }
+        tPrev[u] = tg < Infinity ? tg : 0;
+        if (tg < tHit) { tHit = tg; what = 1; }
+        // Rocks, along the ray's track across the rock grid, nearer than whatever it met.
+        if (R.n) {
+          let i = Math.floor(ox - R.x0), j = Math.floor(oy - R.y0), tc = 0;
+          const si = d[0] > 0 ? 1 : -1, sj = d[1] > 0 ? 1 : -1, ix = Math.abs(1 / d[0]), iy = Math.abs(1 / d[1]);
+          let nx = (d[0] > 0 ? i + 1 - (ox - R.x0) : (ox - R.x0) - i) * ix, ny = (d[1] > 0 ? j + 1 - (oy - R.y0) : (oy - R.y0) - j) * iy;
+          while (tc < tHit && tc < 3 * ROCK_VIEW && i >= 0 && j >= 0 && i < R.N && j < R.N) {
+            for (let p = R.start[i * R.N + j], e = R.start[i * R.N + j + 1]; p < e; p++) {
+              const q = R.list[p];
+              if (tested[q] === ray) continue;
+              tested[q] = ray;
+              const t = rockHit(R, q, ox, oy, oz, d[0], d[1], d[2], tHit);
+              if (t < tHit) { tHit = t; what = 2; rock = q; face = rockFace; }
+            }
+            if (nx < ny) { tc = nx; nx += ix; i += si; } else { tc = ny; ny += iy; j += sj; }
+          }
+        }
+      } else tPrev[u] = 0;
+      // Shading, and the dusty air between: far ground fades to the color of the horizon.
+      if (what === 0) skyColor(L, d, c);
+      else shadePoint(job, what, ox + d[0] * tHit, oy + d[1] * tHit, oz + d[2] * tHit, hit, rock, face, fp * tHit, c);
+      if ((what === 1 || what === 2) && tHit > 20) {
+        const f = 1 - Math.exp(-tHit / 9000), hl = Math.hypot(d[0], d[1]) || 1;
+        hd[0] = d[0] / hl; hd[1] = d[1] / hl; hd[2] = 0;
+        skyColor(L, hd, sky);
+        for (let k = 0; k < 3; k++) c[k] += (sky[k] - c[k]) * f;
+      }
+      // The lens dims toward the edges, and its image circle cuts off the corners; the sensor adds a little noise.
+      const r = Math.hypot(u + 0.5 - W / 2, v + 0.5 - H / 2) / cv.f / rDiag, e = clamp((1 - r) / 0.1, 0, 1), vig = (1 - 0.22 * r * r) * e * e * (3 - 2 * e);
+      const grain = (hash3(u, v, 77) - 0.5) * 2.4, o4 = (v * W + u) * 4;
+      for (let k = 0; k < 3; k++) {
+        const x = Math.max(0, c[k] * vig), y = x < 0.8 ? x : 0.8 + 0.2 * (1 - Math.exp((0.8 - x) / 0.2));
+        px[o4 + k] = 255 * Math.pow(y, 1 / 2.2) + grain;
+      }
+      px[o4 + 3] = 255;
+      if (job.depth) { job.depth[v * W + u] = tHit; job.what[v * W + u] = what; }
+    }
+  }
+  return job.row < 0;
+}
+// The light from a point of the ground (what 1), a rock (2) or the rover (3), as the camera sees it, in its raw
+// linear units.
+const SOIL = [0.54, 0.46, 0.213], ROCK_COL = [0.56, 0.48, 0.28], STONE_COL = [0.53, 0.46, 0.24], SKY_TINT = [1, 0.86, 0.68];
+const PART_COL = {
+  deck: [0.6, 0.56, 0.36], body: [0.5, 0.46, 0.3], box: [0.62, 0.58, 0.38], dark: [0.14, 0.135, 0.1], foil: [0.55, 0.4, 0.14], arm: [0.42, 0.4, 0.3],
+  wheel: [0.42, 0.4, 0.31], hub: [0.07, 0.065, 0.05], mast: [0.55, 0.52, 0.36], head: [0.5, 0.47, 0.33], rtg: [0.1, 0.1, 0.09],
+};
+// Stones too small to trace, painted into the ground where they're big enough to see: cobbles in 25 cm squares and
+// pebbles in 7 cm ones, each square perhaps holding one, a low dome with five flat sides and a flat top.
+const STONES = [[0.25, 81, 0.22], [0.07, 31, 0.4]], STONE = new Float64Array(5);   // the last stone found: its slope x, y, tone, height, edge
+function stoneAt(x, y, cell, seed, dens) {
+  const ci = Math.floor(x / cell), cj = Math.floor(y / cell);
+  if (hash3(ci, cj, seed) >= dens) return false;
+  const h3 = hash3(ci, cj, seed + 3), r = cell * (0.1 + 0.22 * h3 * h3), th = 2 * Math.PI * hash3(ci, cj, seed + 4), c = Math.cos(th), s = Math.sin(th);
+  const dx = x - (ci + 0.3 + 0.4 * hash3(ci, cj, seed + 1)) * cell, dy = y - (cj + 0.3 + 0.4 * hash3(ci, cj, seed + 2)) * cell;
+  const u = (dx * c + dy * s) / (1.25 * r), v = (dy * c - dx * s) / (0.8 * r), a = Math.atan2(v, u);
+  const k = 1 + 0.15 * Math.cos(3 * a + 6.3 * hash3(ci, cj, seed + 6)) + 0.08 * Math.cos(5 * a + 6.3 * hash3(ci, cj, seed + 7)), q = (u * u + v * v) / (k * k);
+  if (q >= 1) return false;
+  if (q < 0.12) { STONE[0] = 0; STONE[1] = 0; } else { const f = th + Math.round(a / 1.2566) * 1.2566; STONE[0] = -0.6 * Math.cos(f); STONE[1] = -0.6 * Math.sin(f); }
+  STONE[2] = 0.6 + 0.55 * hash3(ci, cj, seed + 5); STONE[3] = 0.6 * r; STONE[4] = clamp((q - 0.7) / 0.3, 0, 1);
+  return true;
+}
+function shadePoint(job, what, x, y, z, hit, rock, face, foot, out) {
+  const { sc, L, cv } = job, R = sc.rocks, s = L.dir, n = [0, 0, 1], col = [0, 0, 0], g = [0, 0];
+  let sunK = 1, occ = 1;
+  if (what === 1) {
+    // Slope from the elevation grid, plus small bumps, patches and stones that fade out with distance.
+    const far = Math.max(Math.abs(x - sc.cx), Math.abs(y - sc.cy)), e = far < 39 ? 0.5 : far < 638 ? 2 : 40;
+    const gx = (groundAt(sc, x + e, y) - groundAt(sc, x - e, y)) / (2 * e), gy = (groundAt(sc, x, y + e) - groundAt(sc, x, y - e)) / (2 * e);
+    let alb = 0.65 + 0.7 * brightnessAt(sc, x, y), on = 0, tone = 1;
+    if (foot < 0.08) {
+      const k = 1 - foot / 0.08;
+      alb *= 1 + k * (0.1 * vnoise(x / 0.45, y / 0.45, 21, 0, null) + 0.08 * vnoise(x / 0.13, y / 0.13, 22, 0, null));
+      vnoise(x / 0.9, y / 0.9, 23, 0.035 / 0.9 * k, g); vnoise(x / 0.3, y / 0.3, 24, 0.012 / 0.3 * k, g);
+      // Stones, thicker in some patches than others, and the shadows they cast.
+      const patch = clamp(0.55 + 0.7 * vnoise(x / 2.3, y / 2.3, 25, 0, null), 0, 1), sh = Math.hypot(s[0], s[1]) || 1, cot = Math.min(sh / Math.max(s[2], 0.01), 8);
+      for (const [cell, seed, dens] of STONES) {
+        const kk = clamp(1 - foot / (0.25 * cell), 0, 1);
+        if (kk <= 0) continue;
+        if (stoneAt(x, y, cell, seed, dens * patch)) { g[0] += kk * STONE[0]; g[1] += kk * STONE[1]; on = kk; tone = STONE[2] * (1 - 0.35 * STONE[4]); break; }
+        if (L.beam > 0 && s[2] > 0) {
+          const D = 0.19 * cell * cot, sx = s[0] / sh * D, sy = s[1] / sh * D;
+          if ((stoneAt(x + 0.4 * sx, y + 0.4 * sy, cell, seed, dens * patch) && STONE[3] * cot >= 0.4 * D)
+            || (stoneAt(x + 0.85 * sx, y + 0.85 * sy, cell, seed, dens * patch) && STONE[3] * cot >= 0.85 * D)) sunK = Math.min(sunK, 1 - kk);
+        }
+      }
+    }
+    const nx = -(gx + g[0]), ny = -(gy + g[1]), nl = Math.hypot(nx, ny, 1);
+    n[0] = nx / nl; n[1] = ny / nl; n[2] = 1 / nl;
+    for (let k = 0; k < 3; k++) col[k] = SOIL[k] * alb * (1 - on) + STONE_COL[k] * tone * on;
+  } else if (what === 2) {
+    // A rock: the face the ray met, each face a slightly different shade, rough and pitted up close, with dust
+    // settled on the flatter tops.
+    const P = R.pl, p = (rock * ROCK_PLANES + face) * 4;
+    n[0] = P[p]; n[1] = P[p + 1]; n[2] = P[p + 2];
+    let tex = 1;
+    if (foot < 0.03) {
+      const k = 1 - foot / 0.03;
+      vnoise(x / 0.03 + z / 0.05, y / 0.03 - z / 0.05, 41, 0.006 / 0.03 * k, g);
+      n[0] -= g[0]; n[1] -= g[1];
+      tex = 1 + k * 0.16 * vnoise(x / 0.011 + z / 0.017, y / 0.011 + z / 0.013, 44, 0, null);
+    }
+    const nl = Math.hypot(n[0], n[1], n[2]);
+    n[0] /= nl; n[1] /= nl; n[2] /= nl;
+    const dust = 0.6 * clamp((n[2] - 0.6) / 0.35, 0, 1), fv = R.tone[rock] * (0.9 + 0.2 * hash3(rock, face, 45));
+    for (let k = 0; k < 3; k++) col[k] = (ROCK_COL[k] * fv * (1 - dust) + SOIL[k] * dust) * tex;
+  } else {
+    // The rover, where the hit is in its frame giving the pattern of each part.
+    const ax = cv.ax, m = hit.n, part = hit.part, base = PART_COL[part], P = cv.pose, rx = x - P.x, ry = y - P.y, rz = z - P.z;
+    const lf = rx * ax.f[0] + ry * ax.f[1] + rz * ax.f[2], lr = rx * ax.r[0] + ry * ax.r[1] + rz * ax.r[2], lu = rx * ax.u[0] + ry * ax.u[1] + rz * ax.u[2];
+    for (let k = 0; k < 3; k++) n[k] = ax.f[k] * m[0] + ax.r[k] * m[1] + ax.u[k] * m[2];
+    let shade = 1, c = base;
+    if (part === 'wheel') {   // chevron grousers on the tread
+      const a = Math.atan2(lu - WHEEL_R, lf - WHEELS[hit.w][0]) * 48 / (2 * Math.PI) + 3 * Math.abs(lr - WHEELS[hit.w][1]);
+      shade = a - Math.floor(a) < 0.22 ? 1.35 : 0.85;
+    } else if (part === 'hub') {   // the dark inside of the wheel, its rim and hub, and six curved spokes
+      const df = lf - WHEELS[hit.w][0], du = lu - WHEEL_R, rho = Math.hypot(df, du) / WHEEL_R, a = Math.atan2(du, df);
+      if (rho > 0.86 || rho < 0.2) c = PART_COL.wheel; else if (Math.abs(Math.sin(3 * (a - 1.2 * rho))) < 0.16) c = PART_COL.arm;
+    } else if (part === 'rtg') shade = Math.cos(Math.atan2(m[1], m[2]) * 8) > 0.3 ? 1.6 : 1;   // its fins
+    else if (m[2] > 0.5 && (part === 'deck' || part === 'body' || part === 'box')) {   // plates of different sizes and shades, and dust
+      const u = lf / 0.5, v = lr / 0.4, i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, cut = 0.3 + 0.4 * hash3(i, j, 94), across = hash3(i, j, 95) < 0.5;
+      const half = (across ? fu : fv) < cut ? 0 : 1, seam = Math.min(fu, fv, Math.abs((across ? fu : fv) - cut)) < 0.02;
+      const dust = 0.25 + 0.25 * vnoise(lf / 0.35, lr / 0.35, 92, 0, null) + 0.05 * vnoise(lf / 0.04, lr / 0.04, 96, 0, null);
+      shade = (seam ? 0.8 : 0.88 + 0.16 * hash3(2 * i + half, j, 91)) * (1 - dust);
+      for (let k = 0; k < 3; k++) col[k] = SOIL[k] * dust;
+    } else shade = 0.92 + 0.08 * vnoise(lf / 0.1, (lr + lu) / 0.1, 93, 0, null);
+    for (let k = 0; k < 3; k++) col[k] += c[k] * shade;
+  }
+  // Under the rover, its body hides much of the sky.
+  if (what !== 3) {
+    const P = cv.pose, ax = cv.ax, rx = x - P.x, ry = y - P.y, f = Math.abs(rx * ax.f[0] + ry * ax.f[1]), r = Math.abs(rx * ax.r[0] + ry * ax.r[1]);
+    occ = 1 - 0.6 * clamp((1.6 - f) / 0.7, 0, 1) * clamp((1.25 - r) / 0.55, 0, 1);
+  }
+  // Direct sunlight where nothing shades it, and light from the sky, more on faces turned up.
+  let sunlit = dot(n, s);
+  if (sunlit > 0 && L.beam > 0 && sunK > 0) sunlit *= sunK * shadowAt(job, x + n[0] * 0.003, y + n[1] * 0.003, z + n[2] * 0.003, what === 2 ? rock : -1);
+  else if (sunK === 0) sunlit = 0;
+  const amb = L.sky * (0.55 + 0.45 * n[2]) * occ;
+  for (let k = 0; k < 3; k++) out[k] = col[k] * (Math.max(0, sunlit) * L.beam * L.sunCol[k] + amb * SKY_TINT[k]) * L.k;
+  return out;
+}
+// 1 where the Sun reaches a point, 0 where a rock, the rover or the ground blocks it.
+const shadowHit = { t: 0, n: [0, 0, 0], part: null };
+function shadowAt(job, x, y, z, self) {
+  const { sc, L, cv } = job, R = sc.rocks, s = L.dir, horiz = Math.hypot(s[0], s[1]) || 1;
+  // Rocks, out to where the tallest rock's shadow could reach.
+  const reach = Math.min(12, (ROCK_MAX / 2 + 0.05) / Math.max(s[2], 0.05) * horiz + 1);
+  let lastCell = -1;
+  for (let k = 0; k <= reach; k += 0.3) {
+    const i = Math.floor(x + s[0] / horiz * k - R.x0), j = Math.floor(y + s[1] / horiz * k - R.y0), cell = i * R.N + j;
+    if (i < 0 || j < 0 || i >= R.N || j >= R.N) break;
+    if (cell === lastCell) continue;
+    lastCell = cell;
+    for (let p = R.start[cell], e = R.start[cell + 1]; p < e; p++) {
+      const q = R.list[p];
+      if (q !== self && rockHit(R, q, x, y, z, s[0], s[1], s[2], Infinity) < Infinity) return 0;
+    }
+  }
+  // The rover.
+  const p = cv.pose, ax = cv.ax, rx = x - p.x, ry = y - p.y, rz = z - p.z;
+  if (rx * rx + ry * ry < 36) {
+    const o = [rx * ax.f[0] + ry * ax.f[1] + rz * ax.f[2], rx * ax.r[0] + ry * ax.r[1] + rz * ax.r[2], rx * ax.u[0] + ry * ax.u[1] + rz * ax.u[2]];
+    if (hitRover(o, [dot(s, ax.f), dot(s, ax.r), dot(s, ax.u)], 20, shadowHit)) return 0;
+  }
+  // The ground itself, toward a low Sun.
+  if (s[2] < 0.5) {
+    for (let t = 0.5; t < 400; t *= 1.35) {
+      const gz = groundAt(sc, x + s[0] * t, y + s[1] * t);
+      if (gz !== gz) break;
+      if (z + s[2] * t < gz) return 0;
+    }
+  }
+  return 1;
+}
+// Renders a whole image, yielding to the page between bands of rows. onBand can return false to give up.
+async function renderAll(job, onBand) {
+  while (!renderRows(job, 16)) { if (onBand && onBand(job) === false) return null; await new Promise((r) => setTimeout(r)); }
+  if (onBand) onBand(job);
+  return job;
+}
+function renderThumb(sc, cv, t) {   // a small image, averaged from 2 x 2 rays a pixel
+  const big = startRender(sc, { ...cv, w: cv.w * 2, h: cv.h * 2, f: cv.f * 2 }, t);
+  renderRows(big, Infinity);
+  const out = new ImageData(cv.w, cv.h), a = big.img.data, b = out.data, W2 = cv.w * 2;
+  for (let v = 0; v < cv.h; v++) for (let u = 0; u < cv.w; u++) {
+    const o = ((v * 2) * W2 + u * 2) * 4;
+    for (let k = 0; k < 4; k++) b[(v * cv.w + u) * 4 + k] = (a[o + k] + a[o + 4 + k] + a[o + W2 * 4 + k] + a[o + W2 * 4 + 4 + k]) / 4;
+  }
+  return out;
 }
 
 /* ===================== MAP VIEW AND RENDERING ===================== */
@@ -1915,7 +2594,7 @@ function updateRover(now) {
   let last = null;
   for (const p of sched.passes) if (p.onEarth <= now && (!last || p.onEarth > last.onEarth)) last = p;
   setText('rv-last', last ? last.orbiter.id + ' pass at ' + fmtHours(lmst(last.start)) + ' LMST, on Earth ' + fmtDur((now - last.onEarth) / 1000) + ' ago' : 'None in the last sol');
-  setText('rv-sclk', Math.floor((now - SCLK_EPOCH) / 1000).toString());
+  setText('rv-sclk', Math.floor(sclkAt(now)).toString());
 }
 function updateComms(now) {
   const list = sched.windows.filter((w) => w.end > now - 30 * MIN).slice(0, 12), lm = (t) => fmtHours(lmst(t));
@@ -1946,6 +2625,19 @@ function logItems(now) {
   }
   for (const { L, ps } of earth.heard) {
     L.res.evrs.forEach((v, i) => items.push({ t: ps.onEarth, scet: v.t, seq: i, kind: v.lvl === 'WARNING_HI' ? 'evr-warn' : 'evr', text: v.text, via: ps.orbiter.id }));
+  }
+  // Pictures: a line for each drive's batch on each pass.
+  const d = deliveries(), batches = new Map();
+  for (const p of deliveryProds) {
+    const ps = p.img && d.get(p.key);
+    if (!ps || ps.onEarth > now) continue;
+    const k = p.img.set + '@' + ps.start, b = batches.get(k) || { ps, img: p.img, thumbs: 0, full: 0 };
+    b[p.thumb ? 'thumbs' : 'full']++;
+    batches.set(k, b);
+  }
+  for (const b of batches.values()) {
+    const what = [b.thumbs && b.thumbs + ' thumbnail' + (b.thumbs > 1 ? 's' : ''), b.full && b.full + ' full frame' + (b.full > 1 ? 's' : '')].filter(Boolean).join(' and ');
+    items.push({ t: b.ps.onEarth, scet: b.img.t, seq: -1, kind: 'img', text: 'Images: ' + what + ' from ' + (b.img.drv ? 'after ' + b.img.drv : 'the landing spot') + ', RMC ' + b.img.site + '_' + b.img.drive, via: b.ps.orbiter.id });
   }
   return items.sort((a, b) => b.t - a.t || (b.scet || 0) - (a.scet || 0) || (b.seq || 0) - (a.seq || 0)).slice(0, 150);
 }
@@ -2124,14 +2816,18 @@ function setupPlan() {
   for (const id of ['pl-send', 'pb-send']) $(id).addEventListener('click', doSend);
 }
 function showTab() {
-  document.body.dataset.tab = tab;
+  const was = cam.shown;
+  document.body.dataset.tab = tab; document.body.dataset.center = center;
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+  cam.shown = camShown();
+  if (cam.shown && !was) cam.key = '';   // draw the images afresh on the next tick
   requestRender(); lastTimeline = -Infinity;
 }
 let lastTimeline = -Infinity, earth = { pose: HOME, ert: -Infinity, heard: [] }, earthKey = '';
 function tick() {
   const now = clock.now();
   ensureSchedule(now);
+  if (startSol !== null && startSol > solAt(now) - 1) { startSol = solAt(now) - 1; deliveryCache = null; }   // the clock went back
   earth = earthView(now);
   const key = earth.heard.length + ':' + loads.length + ':' + (pendingLoad(now) ? 1 : 0);
   if (key !== earthKey) { earthKey = key; renderPlan(); requestRender(); lastTimeline = -Infinity; }
@@ -2140,6 +2836,7 @@ function tick() {
   updatePlan(now);
   updateComms(now);
   updateLog(now);
+  updateImages(now);
   if (performance.now() - lastTimeline > 5000 && drawTimeline(now)) lastTimeline = performance.now();
 }
 function setupUI() {
@@ -2161,6 +2858,159 @@ function setupUI() {
   new ResizeObserver(() => { lastTimeline = -Infinity; }).observe($('timeline'));
   addEventListener('pagehide', saveState);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
+}
+
+/* ===================== IMAGES VIEW ===================== */
+// The middle of the screen shows the map or the images (on a phone, images have their own tab). The pictures on
+// Earth line up in a strip, the latest drive's first; the selected one is drawn here from the terrain, a band of
+// rows at a time, over its thumbnail. Scenes, thumbnails and full frames are kept in memory for a while.
+let center = 'map';
+const cam = { list: [], key: '', sel: null, auto: true, job: 0, seen: -Infinity, shown: false, scenes: new Map(), thumbs: new Map(), frames: new Map(), queue: [], busy: false };
+const phone = matchMedia('(max-width: 899px)');
+const camShown = () => (phone.matches ? tab === 'images' : center === 'images');
+const camTitle = (img) => CAMS[img.cam].name + (img.cam === 'NCAM' ? ' ' + img.az + '°' : '');
+function setCenter(c) {
+  center = c;
+  if (phone.matches) tab = c;
+  showTab(); saveState();
+}
+// The elevation models and images that scenes are built from, opened if the map hasn't opened them yet.
+async function sceneSources() {
+  for (let i = 0; i < 160 && ![...IMAGES, ...DTMS].every((L) => L.ready || L.failed); i++) {
+    for (const L of IMAGES) if (!L.ready) initLayer(L, initImage);
+    for (const D of DTMS) if (!D.ready) initLayer(D, initDTM);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+function sceneFor(img) {   // the scene around where a picture was taken; the two most recently used are kept
+  const k = img.x.toFixed(2) + ',' + img.y.toFixed(2);
+  let p = cam.scenes.get(k);
+  if (p) cam.scenes.delete(k);
+  else {
+    p = sceneSources().then(() => buildScene(img.x, img.y));
+    p.catch(() => cam.scenes.delete(k));
+  }
+  cam.scenes.set(k, p);
+  while (cam.scenes.size > 2) cam.scenes.delete(cam.scenes.keys().next().value);
+  return p;
+}
+// The camera's view for a picture, with the rover sitting on the scene's own ground.
+function imageView(sc, img, w = IMG_W, h = IMG_H) {
+  const a = attitude((px, py) => groundAt(sc, px, py), rocksNear, img.x, img.y, img.hdg);
+  return cameraView(img.cam, { x: img.x, y: img.y, hdg: img.hdg, z: a ? a.z : groundAt(sc, img.x, img.y), pitch: a ? a.pitch : 0, roll: a ? a.roll : 0 }, img.az, img.el, w, h);
+}
+function camNote(text) { setText('cam-over', text); }
+// Thumbnails render one at a time while the images are on screen.
+async function pumpThumbs() {
+  if (cam.busy) return;
+  cam.busy = true;
+  try {
+    while (cam.queue.length && camShown()) {
+      const img = cam.queue.shift();
+      if (cam.thumbs.has(img.key)) continue;
+      const sc = await sceneFor(img), c = document.createElement('canvas');
+      c.width = THUMB_W; c.height = THUMB_H;
+      c.getContext('2d').putImageData(renderThumb(sc, imageView(sc, img, THUMB_W, THUMB_H), img.t), 0, 0);
+      cam.thumbs.set(img.key, c);
+      const b = document.querySelector('#cam-strip canvas[data-key="' + img.key + '"]');
+      if (b) b.getContext('2d').drawImage(c, 0, 0);
+      if (cam.sel === img.key && cam.list.some((e) => e.img === img && !e.full)) showImage(true);
+      await new Promise((r) => setTimeout(r));
+    }
+  } catch (e) {
+    warn('images', e);
+    camNote("Couldn't build the scene: " + e.message + '. The images need the elevation models, so a network connection.');
+  } finally { cam.busy = false; }
+}
+// Draws the selected picture: the full frame if Earth has it, else its thumbnail, blown up. thumbOnly: just the
+// thumbnail has arrived.
+async function showImage(thumbOnly) {
+  const e = cam.list.find((x) => x.img.key === cam.sel), c = $('cam-canvas'), ctx = c.getContext('2d');
+  if (!thumbOnly) cam.job++;
+  const token = cam.job;
+  if (!e) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, IMG_W, IMG_H); camNote(''); return; }
+  const img = e.img, thumb = cam.thumbs.get(img.key), frame = cam.frames.get(img.key);
+  c.setAttribute('aria-label', camTitle(img) + ', ' + fmtSolTime(img.sol, lmst(img.t)) + (e.full ? '' : ', thumbnail only'));
+  if (frame) { ctx.putImageData(frame, 0, 0); camNote(''); return; }
+  ctx.imageSmoothingEnabled = !!e.full;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, IMG_W, IMG_H);
+  if (thumb) ctx.drawImage(thumb, 0, 0, IMG_W, IMG_H);
+  if (!e.full) { camNote(thumb ? 'Thumbnail only: the full frame is still on the rover, waiting for a relay pass.' : 'Drawing the thumbnail…'); return; }
+  camNote('Loading the terrain…');
+  try {
+    const sc = await sceneFor(img);
+    if (token !== cam.job) return;
+    let done = IMG_H;
+    const job = await renderAll(startRender(sc, imageView(sc, img), img.t), (j) => {
+      if (token !== cam.job) return false;
+      ctx.putImageData(j.img, 0, 0, 0, j.row + 1, IMG_W, done - j.row - 1);
+      done = j.row + 1;
+      camNote(j.row < 0 ? '' : 'Drawing ' + Math.round((1 - (j.row + 1) / IMG_H) * 100) + '%');
+    });
+    if (!job) return;
+    cam.frames.set(img.key, job.img);
+    while (cam.frames.size > 3) cam.frames.delete(cam.frames.keys().next().value);
+  } catch (err) {
+    warn('images', err);
+    if (token === cam.job) camNote("Couldn't draw the image: " + err.message + '.');
+  }
+}
+function selectImage(key, auto) {
+  if (cam.sel === key) return;
+  cam.sel = key; cam.auto = !!auto;
+  for (const b of document.querySelectorAll('#cam-strip button')) b.setAttribute('aria-pressed', String(b.dataset.key === key));
+  renderImageMeta();
+  showImage();
+}
+function renderImageMeta() {
+  const e = cam.list.find((x) => x.img.key === cam.sel);
+  if (!e) { $('cam-meta').innerHTML = ''; return; }
+  const img = e.img, ps = e.full || e.thumb, sun = sunAltAz(img.t, ROVER), row = (k, v) => '<dt>' + k + '</dt><dd>' + v + '</dd>';
+  $('cam-meta').innerHTML = row('Product', esc(e.full ? img.id : img.thumbId))
+    + row('Camera', esc(CAMS[img.cam].name) + (img.cam === 'NCAM' ? ', pointed az ' + img.az + '° el ' + img.el + '° from the rover\'s heading' : ', fixed to the body'))
+    + row('Taken', fmtSolTime(img.sol, lmst(img.t)) + ' · ' + fmtDOY(img.t) + ' UTC · SCLK ' + img.sclk.toFixed(3))
+    + row('Where', 'RMC ' + img.site + '_' + img.drive + (img.drv ? ', after ' + esc(img.drv) : ', the landing spot') + ' · heading ' + img.hdg.toFixed(1) + '° · Sun el ' + sun.alt.toFixed(0) + '° az ' + sun.az.toFixed(0) + '°')
+    + row('On Earth', fmtDOY(ps.onEarth) + ' UTC via ' + ps.orbiter.id + ', ' + fmtDur((ps.onEarth - img.t) / 1000) + ' after it was taken')
+    + row('Size', e.full ? IMG_W + ' × ' + IMG_H + ', downsampled 4×' : THUMB_W + ' × ' + THUMB_H + ' thumbnail; the full frame is still on board');
+}
+function renderStrip() {
+  let html = '', set = null;
+  for (const { img, full } of cam.list) {
+    if (img.set !== set) {
+      set = img.set;
+      html += '<li class="set">' + (img.drv ? esc(img.drv) : 'Landing') + '<span>sol ' + img.sol + ' · ' + img.site + '_' + img.drive + '</span></li>';
+    }
+    html += '<li><button type="button" data-key="' + esc(img.key) + '" aria-pressed="' + (img.key === cam.sel) + '" title="' + esc(camTitle(img)) + (full ? '' : ', thumbnail only') + '">'
+      + '<canvas width="' + THUMB_W + '" height="' + THUMB_H + '" data-key="' + esc(img.key) + '"></canvas><span>' + img.cam + (img.cam === 'NCAM' ? ' ' + img.az + '°' : '') + (full ? '' : ' ·') + '</span></button></li>';
+  }
+  $('cam-strip').innerHTML = html || '<li class="note">No pictures on Earth yet.</li>';
+  for (const c of document.querySelectorAll('#cam-strip canvas')) { const t = cam.thumbs.get(c.dataset.key); if (t) c.getContext('2d').drawImage(t, 0, 0); }
+}
+function updateImages(now) {
+  const list = imagesOnEarth(now), key = list.map((e) => e.img.key + (e.full ? 'f' : 't')).join(), on = camShown();
+  const fresh = cam.seen === -Infinity ? 0 : list.filter((e) => (e.full || e.thumb).onEarth > cam.seen).length, label = 'Images' + (fresh && !on ? ' (' + fresh + ' new)' : '');
+  setText('go-images', label); setText('tab-images', 'Images' + (fresh && !on ? ' +' + fresh : ''));
+  if (cam.seen === -Infinity || on) cam.seen = now;
+  if (key !== cam.key) {
+    cam.key = key; cam.list = list;
+    setText('cam-chip', list.length + ' ON EARTH');
+    // Follow the latest forward Navcam frame until a picture is picked.
+    if (cam.auto || !list.some((e) => e.img.key === cam.sel)) {
+      const pick = list.find((e) => e.img.set === list[0].img.set && e.img.cam === 'NCAM') || list[0];
+      cam.sel = pick ? pick.img.key : null; cam.auto = true;
+    }
+    renderStrip(); renderImageMeta();
+    if (on) showImage();
+  }
+  if (!on) return;
+  for (const { img } of list) if (!cam.thumbs.has(img.key) && !cam.queue.includes(img)) cam.queue.push(img);
+  pumpThumbs();
+}
+function setupImages() {
+  $('go-images').addEventListener('click', () => setCenter('images'));
+  $('cam-map').addEventListener('click', () => setCenter('map'));
+  $('cam-strip').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-key]'); if (b) selectImage(b.dataset.key, false); });
+  phone.addEventListener('change', () => { cam.key = ''; showTab(); });
 }
 
 /* ===================== SELF TEST (runs only with #test) ===================== */
@@ -2269,7 +3119,7 @@ async function selfTest() {
     // Mars time.
     near(msd(Date.UTC(2000, 0, 6)), 44795.9998, 0.0002, 'Mars Sol Date on 2000-01-06, from the Mars24 worked example');
     near(msdToMs(msd(Date.UTC(2026, 11, 12, 2, 30))), Date.UTC(2026, 11, 12, 2, 30), 1, 'Mars Sol Date converts back to the same instant');
-    for (const [sclk, sol] of [[672718663, 65], [711419562, 501], [755712282, 1000], [800271231, 1502], [850081572, 2063], [850261009.371, 2065]]) {
+    for (const [sclk, sol] of [[672718663, 65], [711419562, 501], [755712282, 1000], [800271231, 1502], [850081572, 2063], [850173255.489, 2064], [850261009.371, 2065]]) {
       ok(solAt(sclkToMs(sclk)) === sol, 'Perseverance clock stamp ' + sclk + ' is on sol ' + sol, solAt(sclkToMs(sclk)));
     }
     const s0 = solStart(2066);
@@ -2384,17 +3234,59 @@ async function selfTest() {
     ok(ex.t0 === lmstToMs(w0.sol, plan.startH) && ex.limit === plan.limit * 60, 'a drive starts at its planned local time', fmtHours(lmst(ex.t0)));
     const ex2 = execTimes(lmstToMs(w0.sol, 15.5), plan);
     ok(ex2.t0 === lmstToMs(w0.sol, 15.5) + EXEC_AFTER && Math.abs(ex2.limit - (SLEEP_H - 15.5) * 3600 * SOL_DAYS + EXEC_AFTER / 1000) < 1, 'a late load drives soon after it arrives, until the rover sleeps', fmtDur(ex2.limit));
-    const keep = [loads, deliveryCache], gen = lmstToMs(w0.sol, 12);
+    const keep = [loads, deliveryCache, deliveryProds, startSol], gen = lmstToMs(w0.sol, 12);
     try {
       loads = [{ id: 1, name: 'drv_00001', sent: gen - 5 * HOUR, radiate: gen - 4 * HOUR, arrive: gen - 4 * HOUR, exec: gen - HOUR, nominal: { end: gen }, cmds: [], res: { samples: [], evrs: [], end: { ...HOME, t: gen, x: 5, odo: 5, drive: 1 } } }];
-      deliveryCache = null;
-      const ps = deliveries().get('1:tlm'), first = nextPassAfter(gen);
+      deliveryCache = null; startSol = w0.sol - 1;
+      const d = deliveries(), ps = d.get('1:tlm'), first = nextPassAfter(gen);
       ok(ps && ps === first && ps.start >= gen, "a drive's data goes down on the next relay pass", ps && fmtHours(lmst(ps.start)));
       ok(earthView(ps.onEarth - 1000).pose === HOME && pendingLoad(ps.onEarth - 1000) === loads[0], 'until it reaches Earth, Earth knows the old pose and the drive is pending');
       ok(earthView(ps.onEarth).pose.x === 5 && !pendingLoad(ps.onEarth), 'then Earth has the new pose');
+      // The pictures: seven at the landing spot on the sol before, and seven after the drive, each as a thumbnail
+      // and a full frame.
+      const drivePics = deliveryProds.filter((p) => p.L === loads[0] && p.img), all = imagesOnEarth(Infinity);
+      ok(drivePics.length === 14 && drivePics.every((p) => d.get(p.key) && d.get(p.key).onEarth >= ps.onEarth), "a drive's seven thumbnails and full frames come down after its telemetry", drivePics.length);
+      const small = (sol) => [{ sol, start: lmstToMs(sol, 15), onEarth: lmstToMs(sol, 15.5), mbit: 4 }], tight = planDownlink(productsOf(loads[0]).sort((a, b) => a.gen - b.gen), small);
+      const fulls = drivePics.filter((p) => !p.thumb).map((p) => tight.get(p.key).sol);
+      ok(tight.get('1:tlm').sol === w0.sol && drivePics.every((p) => !p.thumb || tight.get(p.key).sol === w0.sol) && fulls.every((s, i) => s > w0.sol && (!i || s >= fulls[i - 1])),
+        'on small passes, the telemetry and thumbnails come down first, then the full frames in the order taken', fulls.join(' '));
+      ok(all.length === 14 && all[0].img.drv === 'drv_00001' && all[7].img.drv === null && all.every((e) => e.thumb && e.full), 'Earth ends up with every picture, the latest drive\'s first', all.length);
+      ok(imagesOnEarth(ps.onEarth - 1000).every((e) => !e.img.drv) && solAt(all[7].img.t) === startSol, 'the landing pictures were taken on the sol before the first drive');
       ok(dropLoadsAfter(gen - 6 * HOUR) === 1 && loads.length === 0, 'going back in time undoes loads sent later');
-    } finally { [loads, deliveryCache] = keep; }
+    } finally { [loads, deliveryCache, deliveryProds, startSol] = keep; }
     ok(validLoad({ id: 1, sent: 1, radiate: 2, arrive: 3, exec: 4, cmds: [], nominal: {}, res: { samples: [], evrs: [], end: { t: 5 } } }) && !validLoad({ id: 1 }) && !validLoad(null), 'saved loads are checked before use');
+    // Pictures, named as the mission names its raw images.
+    const sclkT = Date.UTC(2026, 11, 12, 2, 30, 15, 250);
+    near(sclkToMs(sclkAt(sclkT)), sclkT, 1e-3, 'spacecraft clock to UTC and back, ms');
+    const pics = imagesAt({ t: lmstToMs(w0.sol, 14), x: 1, y: 2, hdg: 45, site: 3, drive: 12 }, { id: 5, name: 'drv_00005' });
+    const idRe = /^(NL|FL|RL)F_(\d{4})_(\d{10})_(\d{3})ECM_N0030012(NCAM|FHAZ|RHAZ)00[25]00_01_295J$/;
+    ok(pics.length === 7 && pics.every((p) => idRe.test(p.id) && p.thumbId === p.id.slice(0, 2) + 'G' + p.id.slice(3).replace('ECM_N', 'ECM_T').replace('_01_295J', '_00_6I1J')), 'pictures are named as raw images are, by camera, sol, clock, place and sequence', pics[0].id);
+    ok(pics.every((p) => { const m = idRe.exec(p.id); return +m[2] === p.sol && solAt(sclkToMs(+m[3] + m[4] / 1000)) === p.sol; }), 'the sol in each name is the sol of its clock stamp');
+    // The lens: f-theta, so each pixel's ray goes back to the same pixel, and the image spans the field of view.
+    const cv0 = cameraView('NCAM', { x: 0, y: 0, z: 0, hdg: 30, pitch: 4, roll: -3 }, 40, -20, 128, 96), ray = [0, 0, 0];
+    let worstPx = 0;
+    for (const [u, v] of [[0.5, 0.5], [64, 48], [127.5, 10.25], [5, 90.5], [100, 70]]) { const p = projectDir(cv0, pixelRay(cv0, u, v, ray)); worstPx = Math.max(worstPx, Math.hypot(p[0] - u, p[1] - v)); }
+    ok(worstPx < 1e-6, "a pixel's ray projects back to the same pixel", worstPx);
+    near(Math.acos(dot(pixelRay(cv0, 0, 48, ray), cv0.b)) * RAD, 48, 1e-6, "the Navcam's image is 96° across, so its edge is 48° off the axis");
+    const cvS = cameraView('NCAM', { x: 0, y: 0, z: 0, hdg: 90 }, 90, 0);
+    ok(Math.abs(cvS.b[0] + 1) < 1e-9 && Math.abs(cvS.rt[1] + 1) < 1e-9 && Math.abs(cvS.dn[2] + 1) < 1e-9, 'facing east, a Navcam turned 90° right looks south, with west to the right of the image', JSON.stringify([cvS.b, cvS.rt, cvS.dn]));
+    // Rendering, on flat made-up ground: the horizon, a rock where the lens puts it, and the rover's own wheel.
+    const tLit = lmstToMs(w0.sol, 14), flatSc = syntheticScene(() => 0), level = cameraView('NCAM', { x: 0, y: 0, z: 0, hdg: 0 }, 0, 0, 128, 96);
+    const lj = startRender(flatSc, level, tLit, true), whatAt = (j, p) => { const [u, v] = projectDir(j.cv, sub(p, j.cv.o)); return j.what[Math.floor(v) * j.cv.w + Math.floor(u)]; };
+    renderRows(lj, Infinity);
+    let wrong = 0;
+    for (let v = 0; v < 96; v++) for (let u = 0; u < 128; u++) if (lj.what[v * 128 + u] !== (v < 48 ? 0 : 1)) wrong++;
+    ok(wrong === 0, 'a level Navcam over flat ground sees sky above the middle of the image and ground below', wrong + ' pixels wrong');
+    const rj = startRender(syntheticScene(() => 0, [{ x: 6, y: 0.34, d: 0.6 }]), cameraView('NCAM', { x: 0, y: 0, z: 0, hdg: 0 }, 0, -15, 128, 96), tLit, true);
+    renderRows(rj, Infinity);
+    ok(whatAt(rj, [6, 0.34, 0.15]) === 2 && whatAt(rj, [6, -2.5, 0]) === 1, 'a rock 5 m ahead is where the lens puts it, with ground beside it', whatAt(rj, [6, 0.34, 0.15]) + ', ' + whatAt(rj, [6, -2.5, 0]));
+    const fj = startRender(flatSc, cameraView('FHAZ', { x: 0, y: 0, z: 0, hdg: 0 }, 0, 0, 160, 120), tLit, true);
+    renderRows(fj, Infinity);
+    ok(whatAt(fj, [1.4, -1.15, 0.3]) === 3 && fj.what[80] === 3 && fj.what[119 * 160 + 80] === 1, 'the front Hazcam sees the left front wheel, the lip of the body above and the ground below', [whatAt(fj, [1.4, -1.15, 0.3]), fj.what[80], fj.what[119 * 160 + 80]].join(', '));
+    const banded = await renderAll(startRender(flatSc, level, tLit), null);
+    let diff = 0;
+    for (let i = 0; i < banded.img.data.length; i++) if (banded.img.data[i] !== lj.img.data[i]) diff++;
+    ok(diff === 0, 'an image drawn a band of rows at a time comes out exactly as one drawn at once', diff + ' values differ');
     // The COG reader, against files built here, as classic TIFF and BigTIFF.
     for (const big of [false, true]) {
       await cogRoundTrip({ big, name: '16-bit image, predictor 2, Deflate', bits: 16, fmt: 1, predictor: 2, compression: 8 }, ok);
@@ -2433,6 +3325,7 @@ loadState();
 setupUI();
 setupMap();
 setupPlan();
+setupImages();
 showTab();
 tick();
 setInterval(tick, 250);
