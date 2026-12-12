@@ -1611,7 +1611,7 @@ async function buildScene(x, y) {
   }
   // Where there's no data, carry the nearest elevation across; with none at all, it's flat.
   const base = grids.map((g) => fillGaps(g.h, g.n)).find(Number.isFinite);
-  if (!Number.isFinite(base)) throw new Error("there's no elevation model here");
+  if (!Number.isFinite(base)) throw new Error(DTMS.some((D) => D.ready) ? "there's no elevation model here" : "the elevation models didn't load, and the pictures need them (is the network down?)");
   for (const g of grids) { if (!Number.isFinite(g.h[0])) g.h.fill(base); fillGaps(g.a, g.n); if (!Number.isFinite(g.a[0])) g.a.fill(0.5); }
   const sc = { cx: x, cy: y, grids, zMax: -Infinity };
   for (const g of grids) for (let i = 0; i < g.h.length; i++) if (g.h[i] > sc.zMax) sc.zMax = g.h[i];
@@ -2865,7 +2865,8 @@ function setupUI() {
 // Earth line up in a strip, the latest drive's first; the selected one is drawn here from the terrain, a band of
 // rows at a time, over its thumbnail. Scenes, thumbnails and full frames are kept in memory for a while.
 let center = 'map';
-const cam = { list: [], key: '', sel: null, auto: true, job: 0, seen: -Infinity, shown: false, scenes: new Map(), thumbs: new Map(), frames: new Map(), queue: [], busy: false };
+const cam = { list: [], key: '', sel: null, auto: true, job: 0, seen: -Infinity, shown: false, scenes: new Map(), thumbs: new Map(), frames: new Map(), queue: [], busy: false, retry: 0, failed: false };
+const CAM_RETRY = 30000;   // after a scene fails to load, as for the map's layers
 const phone = matchMedia('(max-width: 899px)');
 const camShown = () => (phone.matches ? tab === 'images' : center === 'images');
 const camTitle = (img) => CAMS[img.cam].name + (img.cam === 'NCAM' ? ' ' + img.az + '°' : '');
@@ -2874,11 +2875,13 @@ function setCenter(c) {
   if (phone.matches) tab = c;
   showTab(); saveState();
 }
-// The elevation models and images that scenes are built from, opened if the map hasn't opened them yet.
+// The elevation models and images that scenes are built from, opened if the map hasn't opened them yet, or tried
+// again if they failed a while ago.
 async function sceneSources() {
-  for (let i = 0; i < 160 && ![...IMAGES, ...DTMS].every((L) => L.ready || L.failed); i++) {
+  for (let i = 0; i < 160; i++) {
     for (const L of IMAGES) if (!L.ready) initLayer(L, initImage);
     for (const D of DTMS) if (!D.ready) initLayer(D, initDTM);
+    if (![...IMAGES, ...DTMS].some((L) => layerInits.has(L.id))) return;
     await new Promise((r) => setTimeout(r, 250));
   }
 }
@@ -2919,14 +2922,15 @@ async function pumpThumbs() {
     }
   } catch (e) {
     warn('images', e);
-    camNote("Couldn't build the scene: " + e.message + '. The images need the elevation models, so a network connection.');
+    cam.retry = performance.now() + CAM_RETRY;
+    camNote("Couldn't build the scene: " + e.message + '. Trying again in a while.');
   } finally { cam.busy = false; }
 }
 // Draws the selected picture: the full frame if Earth has it, else its thumbnail, blown up. thumbOnly: just the
 // thumbnail has arrived.
 async function showImage(thumbOnly) {
   const e = cam.list.find((x) => x.img.key === cam.sel), c = $('cam-canvas'), ctx = c.getContext('2d');
-  if (!thumbOnly) cam.job++;
+  if (!thumbOnly) { cam.job++; cam.failed = false; }
   const token = cam.job;
   if (!e) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, IMG_W, IMG_H); camNote(''); return; }
   const img = e.img, thumb = cam.thumbs.get(img.key), frame = cam.frames.get(img.key);
@@ -2952,7 +2956,7 @@ async function showImage(thumbOnly) {
     while (cam.frames.size > 3) cam.frames.delete(cam.frames.keys().next().value);
   } catch (err) {
     warn('images', err);
-    if (token === cam.job) camNote("Couldn't draw the image: " + err.message + '.');
+    if (token === cam.job) { camNote("Couldn't draw the image: " + err.message + '. Trying again in a while.'); cam.failed = true; cam.retry = performance.now() + CAM_RETRY; }
   }
 }
 function selectImage(key, auto) {
@@ -3003,7 +3007,9 @@ function updateImages(now) {
     if (on) showImage();
   }
   if (!on) return;
-  for (const { img } of list) if (!cam.thumbs.has(img.key) && !cam.queue.includes(img)) cam.queue.push(img);
+  for (const { img } of list) if (!cam.thumbs.has(img.key) && !cam.queue.some((q) => q.key === img.key)) cam.queue.push(img);
+  if (performance.now() < cam.retry) return;   // something failed to load: try again in a while
+  if (cam.failed) showImage();
   pumpThumbs();
 }
 function setupImages() {
