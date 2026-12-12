@@ -2,6 +2,7 @@
 const { pathToFileURL } = require('node:url');
 const { test, expect } = require('@playwright/test');
 const { apps } = require('./apps');
+const { marsFixture } = require('./mars-fixtures');
 
 // A tiny stand-in for the web-features dataset, so web-features-report.html renders without the network.
 const WEB_FEATURES = {
@@ -30,6 +31,8 @@ async function open(page, app, hash = '') {
     if (/^\/(npm\/)?web-features@3\//.test(url.pathname) && WEB_FEATURES[name]) {
       return route.fulfill({ json: WEB_FEATURES[name], headers: { 'access-control-allow-origin': '*' } });
     }
+    const mars = marsFixture(route.request());
+    if (mars) return route.fulfill(mars);
     problems.push('unexpected network request: ' + url.href);
     return route.abort();
   });
