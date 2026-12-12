@@ -1,0 +1,1701 @@
+<!DOCTYPE html>
+<!--
+  Mars Rover Ops
+
+  An unofficial mission control for NASA's Perseverance rover in Jezero
+  crater, built from real data. This first stage has the mission clock, the
+  communication windows and the map. Driving the rover and its cameras come
+  next.
+
+  The clock runs in real time. The bar at the top shows Earth time (UTC, as
+  year and day of year), the sol and the mission's local solar time (LMST,
+  counted at the landing site, as the mission does), and the one-way light
+  time between Earth and Mars: how old everything you hear from the rover
+  is, and how long a command takes to get there. "Skip to next pass" jumps
+  the clock to 30 seconds before the next communication window, for
+  testing, and "Back to real time" undoes it.
+
+  The communication windows are predicted from orbital geometry for the next
+  two sols: UHF relay passes of Mars Reconnaissance Orbiter (MRO) and the
+  ExoMars Trace Gas Orbiter (TGO), and a morning X-band direct-to-Earth
+  window for the day's uplink, through whichever Deep Space Network complex
+  can see Mars. The timeline along the bottom lines them up against day and
+  night at the rover, when Earth is above its horizon, and when the rover is
+  awake.
+
+  The map streams real orbital data straight from the public archives:
+  HiRISE images (25 cm per pixel) and elevation models (1 m) of the landing
+  site and the delta front, a CTX image and elevation model (20 m) of the
+  western half of the crater, and the Viking color mosaic of the planet. It
+  also draws Perseverance's real route, from NASA's published waypoints.
+  Drag to pan, and scroll, pinch or double-click to zoom (or focus the map
+  and use the arrow keys and + and -). Point at the ground to read its
+  elevation and slope.
+
+  The rover here is a sandbox copy, parked where Perseverance first woke up
+  after landing (Octavia E. Butler Landing, sol 13) and facing the way it
+  faced then. The real rover is many kilometres away by now; the map shows
+  where.
+
+  What is real and what is modeled: the clocks, the light time and the
+  positions of the Sun and Earth come from published algorithms (Mars24,
+  JPL's approximate planetary orbits, the IAU rotation model of Mars) and
+  reproduce NASA's sol numbering. The orbiters fly orbits of the right
+  height, inclination and local time, but not their real ephemerides, so
+  pass times are typical rather than the actual ones. Data rates, relay
+  latency, the rover's wake schedule and the choice of DSN antenna are
+  simple models.
+
+  Needs a network connection for the map and the traverse. The clock and
+  the windows work offline. The page only downloads public data and sends
+  nothing. The clock offset, map view and layer choices are kept in this
+  browser (localStorage).
+
+  Data: USGS Astrogeology Analysis Ready Data (CC0) of HiRISE (NASA/JPL/
+  University of Arizona) and CTX (NASA/JPL/MSSS) images and elevation
+  models; the Viking MDIM 2.1 color mosaic (NASA/USGS) through NASA's Mars
+  Trek; the Mars 2020 traverse and waypoints (NASA/JPL-Caltech). This page
+  is not affiliated with NASA, JPL, ESA or the USGS.
+
+  Open this file with #test at the end of the URL to run the built-in
+  self-test and show the results on the page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://astrogeo-ard.s3.us-west-2.amazonaws.com https://trek.nasa.gov https://mars.nasa.gov; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mars Rover Ops</title>
+<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, and maps streamed from real orbital data of Jezero crater.">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #06090d; --panel: #0c1218; --panel-2: #111a22; --rule: #1d2833; --ink: #d3dde6; --ink-2: #8d9cab; --ink-3: #5c6c7c;
+    --cyan: #4fc3f7; --violet: #b49bff; --green: #3ddc84; --amber: #ffb02e; --red: #ff6b6b; --blue: #5b9cf0; --orange: #ff9445;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+  body {
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
+    font: 13px/1.4 var(--sans);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  button {
+    font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid #2a3846; border-radius: 4px;
+    padding: 4px 9px; cursor: pointer;
+  }
+  button:hover { border-color: #3d5266; background: #16222d; }
+  button:focus-visible, canvas:focus-visible, summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+  h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); }
+  .mono, b, .kv dd, .when { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* Clock bar */
+  #bar { flex: none; display: flex; align-items: stretch; flex-wrap: wrap; gap: 1px; background: var(--rule); border-bottom: 1px solid var(--rule); }
+  #bar > div { background: #0a1016; padding: 6px 12px; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+  .brand { flex: 0 1 auto; max-width: 200px; }
+  .brand b { font-family: var(--sans); font-size: 14px; letter-spacing: .14em; text-transform: uppercase; color: #fff; }
+  .brand span { color: var(--ink-3); font-size: 11px; }
+  .clk { flex: 1 1 0; }
+  .clk .lbl { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
+  .clk b { font-size: 17px; font-weight: 600; color: #fff; white-space: nowrap; }
+  .clk .sub { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clk .sub2 { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #c-next-box.live b { color: var(--green); }
+  #c-next-box.soon b { color: var(--amber); }
+  .sim .btns { display: flex; gap: 6px; margin-top: 3px; }
+  .sim .btns button { font-size: 12px; padding: 2px 8px; }
+  #c-sim.live { color: var(--green); }
+  #c-sim.ahead, #c-sim.behind { color: var(--amber); }
+  .banner { flex: none; background: #3a2508; color: #ffd38a; padding: 6px 12px; font-size: 12px; border-bottom: 1px solid #5a3a10; }
+
+  /* Panels */
+  #ops {
+    flex: 1; min-height: 0; display: grid; gap: 1px; background: var(--rule);
+    grid-template-columns: minmax(250px, 300px) minmax(0, 1fr) minmax(270px, 330px);
+    grid-template-rows: minmax(0, max-content) minmax(100px, 1fr) 140px;
+    grid-template-areas: "rover map comms" "log map comms" "tl tl tl";
+  }
+  .panel { background: var(--panel); min-width: 0; min-height: 0; overflow: auto; padding: 10px 12px; }
+  #rover-panel { grid-area: rover; }
+  #log-panel { grid-area: log; }
+  #map-panel { grid-area: map; position: relative; overflow: hidden; padding: 0; background: #030507; }
+  #comms-panel { grid-area: comms; }
+  #timeline-panel { grid-area: tl; padding: 0; overflow: hidden; }
+  #timeline { display: block; width: 100%; height: 100%; }
+  #tabs { display: none; }
+
+  .chip { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
+  .chip.asleep { color: var(--ink-2); }
+  .chip.awake { color: var(--green); }
+  .chip.comm { color: var(--cyan); background: rgba(79, 195, 247, .1); }
+  .tag { font-family: var(--mono); font-size: 10px; color: var(--amber); letter-spacing: .06em; border: 1px solid #5a4210; border-radius: 3px; padding: 0 5px; text-transform: none; }
+  .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 0; }
+  .kv dt { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+  .kv dd { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+  .state { margin: 0 0 8px; color: var(--ink); font-size: 12px; }
+  .real { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+  .real p { margin: 0 0 6px; color: var(--ink-2); font-size: 12px; }
+  .real .mono { color: var(--ink); }
+
+  .sub-h { color: var(--ink-3); font-size: 11px; margin: -4px 0 8px; }
+  #windows, #log { list-style: none; margin: 0; padding: 0; }
+  .win { border: 1px solid var(--rule); border-left: 3px solid var(--ink-3); border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; background: var(--panel-2); }
+  .win.uhf.mro { border-left-color: var(--cyan); }
+  .win.uhf.tgo { border-left-color: var(--violet); }
+  .win.dte { border-left-color: var(--green); }
+  .win.live { background: #10232b; border-color: #285466; }
+  .win.past { opacity: .5; }
+  .win-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .win-h b { font-family: var(--sans); font-size: 12px; letter-spacing: .04em; }
+  .when { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+  .win.live .when { color: var(--green); }
+  .win-t { font-family: var(--mono); font-size: 11px; color: var(--ink); margin-top: 2px; }
+  .win-d { font-size: 11px; color: var(--ink-2); }
+  .bar { height: 3px; background: #1b2b36; border-radius: 2px; margin-top: 5px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--green); }
+  .note { color: var(--ink-3); font-size: 11px; margin: 8px 0 0; }
+  #log li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; padding: 3px 0; border-bottom: 1px solid #141d26; font-size: 12px; }
+  #log .t { font-family: var(--mono); font-size: 11px; color: var(--ink-3); white-space: nowrap; }
+  #log .t span { display: block; color: var(--ink-2); }
+  #log .k-aos, #log .k-los { color: var(--cyan); }
+  #log .k-dte-open, #log .k-dte-close { color: var(--green); }
+  #log .k-sunrise, #log .k-sunset { color: var(--amber); }
+  #log .k-skip { color: var(--orange); }
+  #log .k-sol { color: #fff; font-weight: 600; }
+
+  /* Map */
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+  #map.dragging { cursor: grabbing; }
+  .map-tools { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .map-tools .zoom { display: flex; gap: 4px; }
+  .map-tools button { background: rgba(10, 16, 22, .85); min-width: 32px; }
+  .layers { position: absolute; right: 8px; top: 8px; background: rgba(10, 16, 22, .9); border: 1px solid #2a3846; border-radius: 4px; padding: 4px 8px; max-width: calc(100% - 120px); }
+  .layers summary { cursor: pointer; font-size: 12px; color: var(--ink); }
+  .layers label { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; white-space: nowrap; }
+  .layers .grp { color: var(--ink-3); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; margin-top: 6px; }
+  .readout { position: absolute; left: 50%; transform: translateX(-50%); bottom: 26px; background: rgba(6, 9, 13, .8); padding: 3px 8px; border-radius: 4px; font: 11px/1.4 var(--mono); color: var(--ink); white-space: nowrap; pointer-events: none; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
+  .readout:empty { display: none; }
+  .map-status { position: absolute; left: 8px; bottom: 26px; font: 11px/1.4 var(--mono); color: var(--amber); background: rgba(6, 9, 13, .8); padding: 2px 6px; border-radius: 3px; max-width: 45%; pointer-events: none; }
+  .map-status:empty { display: none; }
+  .attrib { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 8px; font-size: 10px; color: var(--ink-3); background: rgba(3, 5, 7, .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+
+  #test-report { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-height: 40vh; overflow: auto; padding: 10px 14px; border: 1px solid; border-radius: 8px; font: 13px/1.4 var(--mono); white-space: pre-wrap; }
+  #test-report.pass { background: #10281c; color: #7be0a8; }
+  #test-report.fail { background: #3a1a1e; color: #ff9aa6; }
+
+  @media (max-width: 1180px) {
+    .brand span, .clk .sub2 { display: none; }
+  }
+  @media (max-width: 899px) {
+    #bar > div { padding: 4px 8px; }
+    .brand { display: none !important; }
+    .clk { flex: 1 1 30%; }
+    .clk b { font-size: 14px; }
+    .clk .sub { font-size: 10px; }
+    #ops { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "main"; }
+    #ops > .panel { grid-area: main; display: none; }
+    body[data-tab="map"] #map-panel, body[data-tab="rover"] #rover-panel, body[data-tab="log"] #log-panel, body[data-tab="comms"] #comms-panel { display: block; }
+    body[data-tab="comms"] #ops { grid-template-rows: 130px minmax(0, 1fr); grid-template-areas: "tl" "main"; }
+    body[data-tab="comms"] #timeline-panel { display: block; grid-area: tl; }
+    #tabs { display: flex; flex: none; gap: 1px; background: var(--rule); border-top: 1px solid var(--rule); padding-bottom: env(safe-area-inset-bottom); }
+    #tabs button { flex: 1; border: 0; border-radius: 0; padding: 10px 4px; background: #0a1016; color: var(--ink-2); font-size: 13px; }
+    #tabs button[aria-pressed="true"] { color: #fff; background: #12202b; box-shadow: inset 0 2px 0 var(--cyan); }
+  }
+  @media (max-width: 560px) {
+    .clk { flex-basis: 40%; }
+    #bar > .sim { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+    .sim .btns { margin-top: 0; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #c-next-box.soon b { animation: pulse 1s ease-in-out infinite alternate; }
+    @keyframes pulse { from { opacity: 1; } to { opacity: .55; } }
+  }
+</style>
+</head>
+<body data-tab="map">
+<header id="bar">
+  <div class="brand"><b>Mars Rover Ops</b><span>Perseverance · Jezero crater · unofficial simulator</span></div>
+  <div class="clk"><span class="lbl">Earth · UTC</span><b id="c-utc">—</b><span class="sub" id="c-utc2"></span></div>
+  <div class="clk"><span class="lbl">Mars · at the rover</span><b><span id="c-sol">—</span> <span id="c-lmst"></span></b><span class="sub" id="c-mars2"></span></div>
+  <div class="clk"><span class="lbl">Light time · one way</span><b id="c-owlt">—</b><span class="sub" id="c-light2" title="Round-trip light time, the Earth-Mars distance, and the Sun-Earth-probe angle: how far from the Sun Mars looks from Earth"></span><span class="sub2" id="c-light3" title="↓ What reaches Earth now left Mars at this time. ↑ A command sent now reaches the rover at this time. Both UTC."></span></div>
+  <div class="clk" id="c-next-box"><span class="lbl" id="c-next-lbl">Next contact</span><b id="c-next">—</b><span class="sub" id="c-next2"></span></div>
+  <div class="clk sim"><span class="lbl">Sim clock</span><b id="c-sim">REAL TIME</b><span class="btns"><button type="button" id="skip" title="Jump the clock to 30 seconds before the next communication window (a UHF pass or the X-band window)">Skip to next pass</button><button type="button" id="realtime" hidden>Back to real time</button></span></div>
+</header>
+<div id="conj" class="banner" role="status" hidden></div>
+<main id="ops">
+  <section id="rover-panel" class="panel" aria-labelledby="rover-h">
+    <h2 id="rover-h">Perseverance <span class="tag">sandbox</span> <span id="rv-chip" class="chip asleep">—</span></h2>
+    <p class="state" id="rv-state"></p>
+    <dl class="kv">
+      <dt>Site / drive</dt><dd id="rv-rmc"></dd>
+      <dt>Position</dt><dd id="rv-pos"></dd>
+      <dt>Elevation</dt><dd id="rv-elev">—</dd>
+      <dt>Heading</dt><dd id="rv-head"></dd>
+      <dt>Ground tilt</dt><dd id="rv-tilt">—</dd>
+      <dt>Sun</dt><dd id="rv-sun"></dd>
+      <dt>Earth</dt><dd id="rv-earth"></dd>
+      <dt>X-band HGA</dt><dd id="rv-hga"></dd>
+      <dt>UHF</dt><dd id="rv-uhf"></dd>
+      <dt>Last relay</dt><dd id="rv-last"></dd>
+      <dt>SCLK</dt><dd id="rv-sclk"></dd>
+    </dl>
+    <div class="real">
+      <h3>The real Perseverance</h3>
+      <p id="real-text">Loading NASA's published traverse…</p>
+      <button type="button" id="go-real2" hidden>Show on the map</button>
+    </div>
+  </section>
+  <section id="map-panel" class="panel" aria-label="Map">
+    <canvas id="map" tabindex="0" aria-label="Map of Jezero crater from orbital images. Drag to pan, scroll to zoom, or use the arrow keys and + and -."></canvas>
+    <div class="map-tools">
+      <div class="zoom"><button type="button" id="zoom-in" aria-label="Zoom in">+</button><button type="button" id="zoom-out" aria-label="Zoom out">−</button></div>
+      <button type="button" id="go-rover">Rover</button>
+      <button type="button" id="go-real">Real rover</button>
+      <button type="button" id="go-crater">Jezero</button>
+    </div>
+    <details class="layers" id="layers">
+      <summary>Layers</summary>
+      <div class="grp">Images</div>
+      <label><input type="checkbox" data-layer="hirise" checked> HiRISE, 25 cm</label>
+      <label><input type="checkbox" data-layer="ctx" checked> CTX, 20 m</label>
+      <label><input type="checkbox" data-layer="viking" checked> Viking color, 232 m</label>
+      <div class="grp">Terrain</div>
+      <label><input type="checkbox" data-layer="shade"> Shaded relief</label>
+      <label><input type="checkbox" data-layer="slope"> Slope (5° steps)</label>
+      <div class="grp">Mission</div>
+      <label><input type="checkbox" data-layer="traverse" checked> Real traverse</label>
+      <label><input type="checkbox" data-layer="waypoints" checked> Waypoints and sols</label>
+      <label><input type="checkbox" data-layer="coverage"> Data footprints</label>
+    </details>
+    <div class="map-status" id="map-status" role="status"></div>
+    <div class="readout" id="readout"></div>
+    <div class="attrib">HiRISE: NASA/JPL/UArizona · CTX: NASA/JPL/MSSS · processing: USGS Astrogeology (CC0) · Viking MDIM 2.1: NASA/USGS via Mars Trek · traverse: NASA/JPL-Caltech</div>
+  </section>
+  <section id="comms-panel" class="panel" aria-labelledby="comms-h">
+    <h2 id="comms-h">Communication windows</h2>
+    <p class="sub-h">At the rover (spacecraft event time, UTC), next two sols.</p>
+    <ol id="windows"></ol>
+    <p class="note">Pass times come from modeled orbits (real height, inclination and local time, not the real ephemerides), so they are typical rather than the actual ones. Data volumes assume an adaptive UHF link of up to 2 Mbit/s.</p>
+  </section>
+  <section id="log-panel" class="panel" aria-labelledby="log-h">
+    <h2 id="log-h">Event log</h2>
+    <p class="sub-h">At the rover, newest first.</p>
+    <ol id="log"></ol>
+  </section>
+  <section id="timeline-panel" class="panel" aria-label="Timeline">
+    <canvas id="timeline" role="img" aria-label="Timeline of the next day at the rover: daylight, Earth above the horizon, communication windows and when the rover is awake"></canvas>
+  </section>
+</main>
+<nav id="tabs" aria-label="Panels">
+  <button type="button" data-tab="map" aria-pressed="true">Map</button>
+  <button type="button" data-tab="comms" aria-pressed="false">Comms</button>
+  <button type="button" data-tab="rover" aria-pressed="false">Rover</button>
+  <button type="button" data-tab="log" aria-pressed="false">Log</button>
+</nav>
+<script>
+'use strict';
+
+/* ===================== UTILITIES ===================== */
+const $ = (id) => document.getElementById(id);
+const DEG = Math.PI / 180, RAD = 180 / Math.PI;
+const MIN = 60000, HOUR = 3600000, DAY = 86400000;
+const mod = (a, n) => ((a % n) + n) % n;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const pad = (v, w = 2) => String(v).padStart(w, '0');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+const shown = new Map();
+function setText(id, s) { if (shown.get(id) !== s) { shown.set(id, s); $(id).textContent = s; } }
+function warn(what, e) { console.warn('[mars-rover-ops] ' + what + ':', e && e.message ? e.message : e); }
+
+function fmtUTC(ms, seconds = true) {
+  const d = new Date(ms);
+  return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + (seconds ? ':' + pad(d.getUTCSeconds()) : '');
+}
+// The year and day-of-year form used in mission operations, e.g. 2026-346T02:30:15.
+function fmtDOY(ms, seconds = true) {
+  const d = new Date(ms), y = d.getUTCFullYear();
+  const doy = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / DAY) + 1;
+  return y + '-' + pad(doy, 3) + 'T' + fmtUTC(ms, seconds);
+}
+// Decimal hours as hh:mm or hh:mm:ss, rounded down so it never shows 24:00.
+function fmtHours(h, seconds = false) {
+  const s = Math.min(86399, Math.floor(mod(h, 24) * 3600 + 1e-6));
+  return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + (seconds ? ':' + pad(s % 60) : '');
+}
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm ' + pad(sec % 60) + 's';
+  if (sec < 86400) return Math.floor(sec / 3600) + 'h ' + pad(Math.floor(sec / 60) % 60) + 'm';
+  return Math.floor(sec / 86400) + 'd ' + pad(Math.floor(sec / 3600) % 24) + 'h';
+}
+// The local mean solar time form NASA uses for Mars 2020, e.g. Sol-02066M03:05:15.
+const fmtSolTime = (sol, h) => 'Sol-' + pad(sol, 5) + 'M' + fmtHours(h, true);
+const fmtLat = (lat) => Math.abs(lat).toFixed(5) + '°' + (lat < 0 ? 'S' : 'N');
+const fmtLon = (lon) => Math.abs(lon).toFixed(5) + '°' + (lon < 0 ? 'W' : 'E');
+
+/* ===================== TIME AND EPHEMERIS ===================== */
+// Mars time follows NASA GISS's Mars24 algorithm (Allison and McEwen 2000). Planet positions use JPL's
+// approximate Keplerian elements (Standish, valid 1800-2050), which put Mars within a few thousand km.
+const TT_UTC = 69.184;                     // s: TAI-UTC has been 37 s since 2017, and TT = TAI + 32.184 s
+const SOL_DAYS = 1.0274912517, SOL_MS = SOL_DAYS * DAY;
+const jdUTC = (ms) => ms / DAY + 2440587.5;
+const jdTT = (ms) => jdUTC(ms) + TT_UTC / 86400;
+const msd = (ms) => (jdTT(ms) - 2451549.5) / SOL_DAYS + 44796.0 - 0.0009626;   // Mars Sol Date
+const msdToMs = (m) => ((m - 44796.0 + 0.0009626) * SOL_DAYS + 2451549.5 - TT_UTC / 86400 - 2440587.5) * DAY;
+const mtc = (ms) => mod(24 * msd(ms), 24);                                       // Coordinated Mars Time, hours
+// Perseverance counts sols from landing, with each sol starting at local midnight at the landing site.
+// SOL_BASE reproduces the sol of the rover's published clock stamps (see the self-test). Mission time is
+// LMST at that same longitude wherever the rover is, so every time label uses it; only the Sun's and Earth's
+// positions in the sky use the rover's own longitude.
+const SOL_LON = 77.4509, SOL_BASE = 52304;
+const lmst = (ms, lonE = SOL_LON) => mod(mtc(ms) + lonE / 15, 24);               // local mean solar time, hours
+const solAt = (ms) => Math.floor(msd(ms) + SOL_LON / 360) - SOL_BASE;
+const lmstToMs = (sol, h, lonE = SOL_LON) => msdToMs(sol + SOL_BASE + h / 24 - lonE / 360);
+const solStart = (sol) => lmstToMs(sol, 0);
+// The rover's spacecraft clock (SCLK) counts seconds from this moment.
+const SCLK_EPOCH = Date.UTC(2000, 0, 1, 11, 58, 55, 816);
+const sclkToMs = (s) => SCLK_EPOCH + s * 1000;
+
+// The Sun as seen from Mars: areocentric solar longitude Ls, the equation of time and the subsolar latitude.
+const PBS = [[0.0071, 2.2353, 49.409], [0.0057, 2.7543, 168.173], [0.0039, 1.1177, 191.837], [0.0037, 15.7866, 21.736],
+  [0.0021, 2.1354, 15.704], [0.0020, 2.4694, 95.528], [0.0018, 32.8493, 49.095]];
+function marsSun(ms) {
+  const dt = jdTT(ms) - 2451545.0, M = (19.3871 + 0.52402073 * dt) * DEG;
+  let pbs = 0;
+  for (const [A, tau, phi] of PBS) pbs += A * Math.cos((0.985626 * dt / tau + phi) * DEG);
+  const nuM = (10.691 + 3.0e-7 * dt) * Math.sin(M) + 0.623 * Math.sin(2 * M) + 0.050 * Math.sin(3 * M)
+    + 0.005 * Math.sin(4 * M) + 0.0005 * Math.sin(5 * M) + pbs;
+  const Ls = mod(270.3871 + 0.524038496 * dt + nuM, 360), L = Ls * DEG;
+  return {
+    Ls,
+    eot: 2.861 * Math.sin(2 * L) - 0.071 * Math.sin(4 * L) + 0.002 * Math.sin(6 * L) - nuM,     // degrees
+    dec: Math.asin(0.42565 * Math.sin(L)) * RAD + 0.25 * Math.sin(L),                          // degrees
+  };
+}
+const ltst = (ms, lonE) => mod(lmst(ms, lonE) + marsSun(ms).eot / 15, 24);       // local true solar time, hours
+const SEASONS = ['northern spring', 'northern summer', 'northern autumn', 'northern winter'];
+
+// Altitude and azimuth (from north, through east) from an hour angle, declination and latitude, in radians.
+function altAz(H, dec, lat) {
+  const alt = Math.asin(clamp(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H), -1, 1));
+  const az = Math.atan2(-Math.cos(dec) * Math.sin(H), Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.sin(lat) * Math.cos(H));
+  return { alt: alt * RAD, az: mod(az * RAD, 360) };
+}
+function sunAltAz(ms, site) {
+  const s = marsSun(ms), H = (mod(lmst(ms, site.lon) + s.eot / 15, 24) - 12) * 15 * DEG;
+  return altAz(H, s.dec * DEG, site.lat * DEG);
+}
+
+const PLANETS = {  // [value at J2000, rate per Julian century]: a (AU), e, I, L, longitude of perihelion, of the node (deg)
+  earth: [[1.00000261, 0.00000562], [0.01671123, -0.00004392], [-0.00001531, -0.01294668], [100.46457166, 35999.37244981], [102.93768193, 0.32327364], [0, 0]],
+  mars: [[1.52371034, 0.00001847], [0.09339410, 0.00007882], [1.84969142, -0.00813131], [-4.55343205, 19140.30268499], [-23.94362959, 0.44441088], [49.55953891, -0.29257343]],
+};
+// Heliocentric position in AU, ecliptic and equinox of J2000.
+function helio(body, jd) {
+  const T = (jd - 2451545.0) / 36525, [a, e, I, L, peri, node] = PLANETS[body].map(([v, r]) => v + r * T);
+  const M = (mod(L - peri + 180, 360) - 180) * DEG;
+  let E = M + e * Math.sin(M);
+  for (let i = 0; i < 10; i++) { const d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); E -= d; if (Math.abs(d) < 1e-12) break; }
+  const x = a * (Math.cos(E) - e), y = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const w = (peri - node) * DEG, O = node * DEG, i = I * DEG;
+  const cw = Math.cos(w), sw = Math.sin(w), cO = Math.cos(O), sO = Math.sin(O), ci = Math.cos(i), si = Math.sin(i);
+  return [(cw * cO - sw * sO * ci) * x + (-sw * cO - cw * sO * ci) * y,
+    (cw * sO + sw * cO * ci) * x + (-sw * sO + cw * cO * ci) * y,
+    sw * si * x + cw * si * y];
+}
+const OBLIQUITY = 23.43928 * DEG;
+const eclToEq = ([x, y, z]) => [x, y * Math.cos(OBLIQUITY) - z * Math.sin(OBLIQUITY), y * Math.sin(OBLIQUITY) + z * Math.cos(OBLIQUITY)];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = (a) => Math.hypot(a[0], a[1], a[2]);
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const neg = (a) => [-a[0], -a[1], -a[2]];
+const angleDeg = (a, b) => Math.acos(clamp(dot(a, b) / (norm(a) * norm(b)), -1, 1)) * RAD;
+const AU_KM = 149597870.7, C_KMS = 299792.458;
+function earthMars(ms) {
+  const jd = jdTT(ms), E = helio('earth', jd), M = helio('mars', jd), toEarth = sub(E, M), au = norm(toEarth);
+  return {
+    au, toEarth,
+    owlt: au * AU_KM / C_KMS,              // one-way light time, s
+    sep: angleDeg(neg(E), neg(toEarth)),   // Sun-Earth-Mars angle: how close to the Sun Mars looks from Earth
+    sme: angleDeg(neg(M), toEarth),        // Sun-Mars-Earth angle: how close to the Sun Earth looks from Mars
+  };
+}
+
+// Mars-fixed coordinates from the IAU rotation model (2009): ICRF -> body-fixed = Rz(W) Rx(90 - dec0) Rz(90 + ra0).
+const rotZ = ([x, y, z], t) => [Math.cos(t) * x + Math.sin(t) * y, -Math.sin(t) * x + Math.cos(t) * y, z];
+const rotX = ([x, y, z], t) => [x, Math.cos(t) * y + Math.sin(t) * z, -Math.sin(t) * y + Math.cos(t) * z];
+function icrfToMars(v, ms) {
+  const d = jdTT(ms) - 2451545.0, T = d / 36525;
+  const ra0 = (317.68143 - 0.1061 * T) * DEG, dec0 = (52.88650 - 0.0609 * T) * DEG, W = mod(176.630 + 350.89198226 * d, 360) * DEG;
+  return rotZ(rotX(rotZ(v, Math.PI / 2 + ra0), Math.PI / 2 - dec0), W);
+}
+// Altitude and azimuth of a Mars-fixed direction, seen from a site (planetocentric latitude, east longitude).
+function topo(v, site) {
+  const p = site.lat * DEG, l = site.lon * DEG, n = norm(v), x = v[0] / n, y = v[1] / n, z = v[2] / n;
+  const e = -Math.sin(l) * x + Math.cos(l) * y;
+  const north = -Math.sin(p) * Math.cos(l) * x - Math.sin(p) * Math.sin(l) * y + Math.cos(p) * z;
+  const up = Math.cos(p) * Math.cos(l) * x + Math.cos(p) * Math.sin(l) * y + Math.sin(p) * z;
+  return { alt: Math.asin(clamp(up, -1, 1)) * RAD, az: mod(Math.atan2(e, north) * RAD, 360) };
+}
+const earthAltAz = (ms, site, g = earthMars(ms)) => topo(icrfToMars(eclToEq(g.toEarth), ms), site);
+const sunAltAzIAU = (ms, site) => topo(icrfToMars(eclToEq(neg(helio('mars', jdTT(ms)))), ms), site);
+
+// The Deep Space Network's three complexes and their antennas.
+const DSN = [
+  { name: 'Goldstone', lat: 35.4267, lon: -116.8900, dishes: [['DSS-14', 70], ['DSS-24', 34], ['DSS-25', 34], ['DSS-26', 34]] },
+  { name: 'Madrid', lat: 40.4314, lon: -4.2481, dishes: [['DSS-63', 70], ['DSS-53', 34], ['DSS-54', 34], ['DSS-55', 34], ['DSS-56', 34]] },
+  { name: 'Canberra', lat: -35.4014, lon: 148.9817, dishes: [['DSS-43', 70], ['DSS-34', 34], ['DSS-35', 34], ['DSS-36', 34]] },
+];
+// Elevation of Mars above a station's horizon (mean sidereal time; precession since J2000 is ignored, ~0.4 deg).
+function marsFromStation(ms, st, g = earthMars(ms)) {
+  const [x, y, z] = eclToEq(neg(g.toEarth)), ra = Math.atan2(y, x), dec = Math.atan2(z, Math.hypot(x, y));
+  const gmst = 280.46061837 + 360.98564736629 * (jdUTC(ms) - 2451545.0);
+  return altAz((gmst + st.lon) * DEG - ra, dec, st.lat * DEG);
+}
+
+/* ===================== RELAY ORBITERS AND PASSES ===================== */
+// Circular orbits with the real height and inclination. MRO is Sun-synchronous, crossing the equator
+// northbound at 15:00 local time; TGO's orbit plane drifts with Mars' oblateness (J2). Their phases are made
+// up, since the real ephemerides are not public in a form a page can use.
+const GM_MARS = 42828.37, R_KM = 3396.19, J2_MARS = 1.96045e-3, MARS_SPIN = 350.89198226;  // km^3/s^2, km, -, deg/day
+const ORBIT_EPOCH = Date.UTC(2026, 0, 1), MASK = 10, MIN_MAX_EL = 20;
+const ORBITERS = [
+  { id: 'MRO', name: 'Mars Reconnaissance Orbiter', alt: 287, inc: 92.65, ltan: 15, u0: 0, latency: 45 * MIN, color: '#4fc3f7' },
+  { id: 'TGO', name: 'ExoMars Trace Gas Orbiter', alt: 400, inc: 74, node0: 200, u0: 90, latency: 120 * MIN, color: '#b49bff' },
+].map((o) => {
+  const a = R_KM + o.alt, n = Math.sqrt(GM_MARS / a ** 3) * RAD * 86400;          // mean motion, deg/day
+  return { ...o, a, n, nodeRate: -1.5 * n * J2_MARS * (R_KM / a) ** 2 * Math.cos(o.inc * DEG) };
+});
+function orbiterPos(o, ms) {  // Mars-fixed position, km
+  const days = (ms - ORBIT_EPOCH) / DAY;
+  const node = (o.ltan !== undefined ? 15 * (o.ltan - mtc(ms)) : o.node0 + (o.nodeRate - MARS_SPIN) * days) * DEG;
+  const u = (o.u0 + o.n * days) * DEG, i = o.inc * DEG;
+  const cu = Math.cos(u), su = Math.sin(u), cN = Math.cos(node), sN = Math.sin(node), ci = Math.cos(i);
+  return [o.a * (cN * cu - sN * su * ci), o.a * (sN * cu + cN * su * ci), o.a * su * Math.sin(i)];
+}
+function siteVec(site) {
+  const r = site.radiusKm || R_KM, p = site.lat * DEG, l = site.lon * DEG;
+  return [r * Math.cos(p) * Math.cos(l), r * Math.cos(p) * Math.sin(l), r * Math.sin(p)];
+}
+// UHF return-link rate: Electra-style adaptive rates, by range, in kbit/s.
+function relayRate(km) {
+  const r = 2048 * (450 / km) ** 2;
+  return r < 8 ? 0 : Math.min(2048, 2 ** Math.floor(Math.log2(r)));
+}
+function findPasses(o, site, t0, t1) {
+  const S = siteVec(site), look = (t) => { const v = sub(orbiterPos(o, t), S); return { ...topo(v, site), range: norm(v) }; };
+  const el = (t) => look(t).alt, STEP = 20000, out = [];
+  const edge = (a, b, rising) => {
+    for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if ((el(m) >= MASK) === rising) b = m; else a = m; }
+    return Math.round((a + b) / 2);
+  };
+  let prev = el(t0), cur = null;
+  for (let t = t0 + STEP; t <= t1; t += STEP) {
+    const e = el(t);
+    if (!cur && prev < MASK && e >= MASK) cur = { aos: edge(t - STEP, t, true), maxEl: e, tMax: t };
+    else if (cur && e > cur.maxEl) { cur.maxEl = e; cur.tMax = t; }
+    if (cur && e < MASK) {
+      cur.los = edge(t - STEP, t, false);
+      if (cur.maxEl >= MIN_MAX_EL) {
+        for (let s = cur.tMax - STEP; s <= cur.tMax + STEP; s += 1000) { const x = el(s); if (x > cur.maxEl) { cur.maxEl = x; cur.tMax = s; } }
+        let bits = 0;
+        for (let s = cur.aos; s < cur.los; s += 10000) bits += relayRate(look(s).range) * Math.min(10, (cur.los - s) / 1000) * 1000;
+        out.push({
+          kind: 'uhf', orbiter: o, start: cur.aos, end: cur.los, tMax: cur.tMax, maxEl: cur.maxEl, mbit: bits / 1e6,
+          azStart: look(cur.aos).az, azEnd: look(cur.los).az, onEarth: cur.los + earthMars(cur.los).owlt * 1000 + o.latency,
+        });
+      }
+      cur = null;
+    }
+    prev = e;
+  }
+  return out;
+}
+
+/* ===================== DIRECT-TO-EARTH WINDOWS ===================== */
+// Each sol's X-band uplink window: the first 40 minutes from 09:15 local time in which Earth is at least 25 deg
+// up at the rover (for the high-gain antenna) and a DSN complex has Mars at least 20 deg up. None near solar
+// conjunction, when the Sun's corona garbles the signal and commanding stops.
+const DTE_FROM = 9.25, DTE_UNTIL = 15, DTE_LEN = 40 * MIN, EARTH_MIN_EL = 25, DSN_MIN_EL = 20, CONJ_SEP = 3;
+function findDTE(site, sol) {
+  const first = lmstToMs(sol, DTE_FROM), last = lmstToMs(sol, DTE_UNTIL);
+  for (let t = first; t <= last; t += 5 * MIN) {
+    const mid = t + DTE_LEN / 2, gm = earthMars(mid);
+    if (gm.sep < CONJ_SEP) return null;
+    let st = null, stEl = -90;
+    for (const c of DSN) { const e = marsFromStation(mid, c, gm).alt; if (e > stEl) { stEl = e; st = c; } }
+    let ok = true;
+    for (let s = t; s <= t + DTE_LEN && ok; s += 5 * MIN) {
+      const g = earthMars(s);
+      ok = earthAltAz(s, site, g).alt >= EARTH_MIN_EL && marsFromStation(s, st, g).alt >= DSN_MIN_EL;
+    }
+    if (ok) {
+      const [dish, size] = st.dishes[mod(sol * 7 + 3, st.dishes.length)];
+      return { kind: 'dte', sol, start: t, end: t + DTE_LEN, station: st, dish, size, earthEl: earthAltAz(t, site).alt, marsEl: stEl, owlt: gm.owlt * 1000 };
+    }
+  }
+  return null;
+}
+
+/* ===================== MISSION SCHEDULE AND EVENTS ===================== */
+// The rover sleeps to save energy, and wakes for the sol's activities and for each communication window.
+const WAKE_H = 8.5, SLEEP_H = 16.5, WAKE_EARLY = 10 * MIN, SLEEP_LATE = 5 * MIN;
+function bisect(a, b, f) {  // a time between a and b where f changes sign
+  const fa = f(a) < 0;
+  for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if ((f(m) < 0) === fa) a = m; else b = m; }
+  return Math.round((a + b) / 2);
+}
+function buildSchedule(site, t0, t1) {
+  const passes = ORBITERS.flatMap((o) => findPasses(o, site, t0 - 30 * MIN, t1));
+  const dte = [];
+  for (let sol = solAt(t0) - 1; sol <= solAt(t1) + 1; sol++) {
+    const w = findDTE(site, sol);
+    if (w && w.end > t0 - 30 * MIN && w.start < t1) dte.push(w);
+  }
+  const windows = [...passes, ...dte].sort((a, b) => a.start - b.start);
+  const spans = [];
+  for (let sol = solAt(t0) - 1; sol <= solAt(t1) + 1; sol++) spans.push({ a: lmstToMs(sol, WAKE_H), b: lmstToMs(sol, SLEEP_H), why: "the sol's activities" });
+  for (const w of windows) spans.push({ a: w.start - WAKE_EARLY, b: w.end + SLEEP_LATE, why: w.kind === 'uhf' ? 'the ' + w.orbiter.id + ' pass' : 'the X-band window' });
+  spans.sort((x, y) => x.a - y.a);
+  const awake = [];
+  for (const s of spans) {
+    const last = awake[awake.length - 1];
+    if (last && s.a <= last.b) last.b = Math.max(last.b, s.b); else awake.push({ ...s });
+  }
+  const events = [], add = (t, kind, text) => { if (t >= t0 && t <= t1) events.push({ t, kind, text }); };
+  for (let sol = solAt(t0); sol <= solAt(t1); sol++) add(solStart(sol) + 1, 'sol', 'Sol ' + sol + ' begins at the rover');   // 1 ms in, past any rounding
+  const sunAlt = (t) => sunAltAz(t, site).alt;
+  for (let t = t0, a = sunAlt(t0); t < t1; t += 2 * MIN) {
+    const b = sunAlt(t + 2 * MIN);
+    if ((a < 0) !== (b < 0)) add(bisect(t, t + 2 * MIN, sunAlt), b > 0 ? 'sunrise' : 'sunset', b > 0 ? 'Sunrise at Jezero' : 'Sunset at Jezero');
+    a = b;
+  }
+  for (const s of awake) { add(s.a, 'wake', 'Rover wakes up for ' + s.why); add(s.b, 'sleep', 'Rover goes to sleep'); }
+  for (const w of windows) {
+    if (w.kind === 'uhf') {
+      add(w.start, 'aos', w.orbiter.id + ' AOS: UHF relay pass begins, peaking at ' + w.maxEl.toFixed(0) + '° elevation');
+      add(w.end, 'los', w.orbiter.id + ' LOS: pass over, about ' + Math.round(w.mbit) + ' Mbit sent up for relay to Earth');
+    } else {
+      add(w.start, 'dte-open', 'X-band window opens: ' + w.dish + ' at ' + w.station.name + ' can reach the high-gain antenna');
+      add(w.end, 'dte-close', 'X-band window closes');
+    }
+  }
+  events.sort((a, b) => a.t - b.t);
+  return { t0, t1, windows, passes, dte, awake, events };
+}
+
+/* ===================== SIM CLOCK ===================== */
+// The sim runs on real time plus an offset, which "Skip to next pass" grows and "Back to real time" clears.
+function makeClock(realNow = Date.now) {
+  let offset = 0;
+  return { now: () => realNow() + offset, set(ms) { offset = ms - realNow(); }, get offset() { return offset; }, set offset(v) { offset = v; } };
+}
+const SKIP_LEAD = 30000;
+const nextWindow = (sched, t) => sched.windows.find((w) => w.start > t + SKIP_LEAD) || null;
+function skipToNext(clock, sched) {
+  const w = nextWindow(sched, clock.now());
+  if (!w) return null;
+  const from = clock.now();
+  clock.set(w.start - SKIP_LEAD);
+  return { from, to: w.start - SKIP_LEAD, w };
+}
+function simStatus(clock) {
+  const off = clock.offset;
+  if (Math.abs(off) < 2000) return { label: 'REAL TIME', cls: 'live' };
+  return off > 0 ? { label: 'AHEAD +' + fmtDur(off / 1000), cls: 'ahead' } : { label: 'BEHIND −' + fmtDur(-off / 1000), cls: 'behind' };
+}
+
+/* ===================== COG READER ===================== */
+// Reads tiles out of Cloud-Optimized GeoTIFFs with HTTP Range requests, so only the visible part of a
+// gigabyte image is downloaded. Little-endian classic or BigTIFF, one sample per pixel, uncompressed or
+// Deflate, with horizontal (2) or floating-point (3) predictors: what GDAL writes for the USGS archive.
+const TIFF_TAGS = new Set([254, 256, 257, 258, 259, 277, 317, 322, 323, 324, 325, 339, 33550, 33922, 42113]);
+const TYPE_SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 16: 8, 17: 8, 18: 8 };
+function parseTiff(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint16(0, true) !== 0x4949) throw new Error('only little-endian TIFF files are supported');
+  const magic = dv.getUint16(2, true), big = magic === 43;
+  if (!big && magic !== 42) throw new Error('not a TIFF file');
+  const word = (p) => big ? Number(dv.getBigUint64(p, true)) : dv.getUint32(p, true);
+  const read = (type, p) => {
+    switch (type) {
+      case 3: return dv.getUint16(p, true);
+      case 4: return dv.getUint32(p, true);
+      case 6: return dv.getInt8(p);
+      case 8: return dv.getInt16(p, true);
+      case 9: return dv.getInt32(p, true);
+      case 11: return dv.getFloat32(p, true);
+      case 12: return dv.getFloat64(p, true);
+      case 16: case 18: return Number(dv.getBigUint64(p, true));
+      case 17: return Number(dv.getBigInt64(p, true));
+      case 5: return dv.getUint32(p, true) / dv.getUint32(p + 4, true);
+      case 10: return dv.getInt32(p, true) / dv.getInt32(p + 4, true);
+      default: return dv.getUint8(p);
+    }
+  };
+  const ifds = [], seen = new Set();
+  let off = word(big ? 8 : 4);
+  while (off && !seen.has(off) && ifds.length < 64) {
+    seen.add(off);
+    const n = big ? word(off) : dv.getUint16(off, true), tags = {};
+    let p = off + (big ? 8 : 2);
+    for (let j = 0; j < n; j++, p += big ? 20 : 12) {
+      const tag = dv.getUint16(p, true), type = dv.getUint16(p + 2, true), count = big ? word(p + 4) : dv.getUint32(p + 4, true);
+      if (!TIFF_TAGS.has(tag) || !TYPE_SIZE[type]) continue;
+      const vp = p + (big ? 12 : 8), at = TYPE_SIZE[type] * count <= (big ? 8 : 4) ? vp : word(vp);
+      if (type === 2) {
+        let s = '';
+        for (let q = 0; q < count; q++) { const ch = dv.getUint8(at + q); if (!ch) break; s += String.fromCharCode(ch); }
+        tags[tag] = s;
+      } else {
+        const v = new Array(count);
+        for (let q = 0; q < count; q++) v[q] = read(type, at + q * TYPE_SIZE[type]);
+        tags[tag] = v;
+      }
+    }
+    ifds.push(tags);
+    off = word(p);
+  }
+  return { big, ifds };
+}
+async function rangeFetch(url, a, b) {
+  const r = await fetch(url, { headers: { Range: 'bytes=' + a + '-' + b }, credentials: 'omit' });
+  if (r.status === 206) return r.arrayBuffer();
+  if (r.status === 200) return (await r.arrayBuffer()).slice(a, b + 1);
+  throw new Error('HTTP ' + r.status + ' for ' + url.split('/').pop());
+}
+// Reads the header with one Range request, and again with a bigger one if the tile tables don't fit.
+async function openCOG(url, get = rangeFetch, first = 65536) {
+  for (let size = first; ; size *= 4) {
+    const buf = await get(url, 0, size - 1);
+    let tiff;
+    try { tiff = parseTiff(buf); } catch (e) {
+      if (!(e instanceof RangeError) || buf.byteLength < size || size >= 4194304) throw e;
+      continue;
+    }
+    return makeCOG(url, get, tiff);
+  }
+}
+function makeCOG(url, get, { big, ifds }) {
+  const imgs = ifds.filter((t) => t[322] && t[324] && t[325] && !((t[254] ? t[254][0] : 0) & 4));  // skip masks
+  if (!imgs.length) throw new Error('no tiled image in ' + url.split('/').pop());
+  const t0 = imgs[0], one = (t, tag, dflt) => (t[tag] ? t[tag][0] : dflt);
+  const bits = one(t0, 258, 1), fmt = one(t0, 339, 1), comp = one(t0, 259, 1), pred = one(t0, 317, 1);
+  if (one(t0, 277, 1) !== 1) throw new Error('only single-band images are supported');
+  if (![1, 8, 32946].includes(comp)) throw new Error('unsupported TIFF compression ' + comp);
+  if (![8, 16, 32, 64].includes(bits)) throw new Error('unsupported sample size ' + bits);
+  const [sx, sy] = t0[33550] || [1, 1], [ti, tj, , tx, ty] = t0[33922] || [0, 0, 0, 0, 0];
+  const w0 = one(t0, 256), h0 = one(t0, 257), x0 = tx - ti * sx, y0 = ty + tj * sy;
+  const levels = imgs.map((t) => {
+    const w = one(t, 256), h = one(t, 257), tw = one(t, 322), th = one(t, 323);
+    return { w, h, tw, th, across: Math.ceil(w / tw), down: Math.ceil(h / th), offsets: t[324], counts: t[325], px: sx * w0 / w, py: sy * h0 / h, x0, y0 };
+  });
+  const nodata = typeof t0[42113] === 'string' && t0[42113].trim() !== '' ? parseFloat(t0[42113]) : undefined;
+  return { url, get, big, bits, fmt, comp, pred, nodata, levels, bounds: { left: x0, top: y0, right: x0 + sx * w0, bottom: y0 - sy * h0 } };
+}
+async function inflate(buf) {
+  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+}
+function undoHorizontal(bytes, w, h, bps) {  // TIFF predictor 2, on integers of the sample's size
+  const a = bps === 1 ? bytes : bps === 2 ? new Uint16Array(bytes.buffer) : bps === 4 ? new Uint32Array(bytes.buffer) : new BigUint64Array(bytes.buffer);
+  for (let y = 0; y < h; y++) for (let x = 1, o = y * w; x < w; x++) a[o + x] += a[o + x - 1];
+}
+function undoFloat(bytes, w, h, bps) {  // TIFF predictor 3: bytes differenced along the row, then split into planes
+  const rb = w * bps, tmp = new Uint8Array(rb);
+  for (let y = 0, o = 0; y < h; y++, o += rb) {
+    for (let i = 1; i < rb; i++) bytes[o + i] += bytes[o + i - 1];
+    tmp.set(bytes.subarray(o, o + rb));
+    for (let i = 0; i < w; i++) for (let b = 0; b < bps; b++) bytes[o + bps * i + b] = tmp[(bps - b - 1) * w + i];
+  }
+}
+function typedView(buf, bits, fmt) {
+  if (fmt === 3) return bits === 64 ? new Float64Array(buf) : new Float32Array(buf);
+  const signed = fmt === 2;
+  if (bits === 8) return signed ? new Int8Array(buf) : new Uint8Array(buf);
+  if (bits === 16) return signed ? new Int16Array(buf) : new Uint16Array(buf);
+  if (bits === 32) return signed ? new Int32Array(buf) : new Uint32Array(buf);
+  throw new Error('unsupported sample format');
+}
+async function readTile(cog, k, tx, ty) {
+  const L = cog.levels[k], i = ty * L.across + tx, off = L.offsets[i], n = L.counts[i];
+  if (!n) return null;
+  let buf = await cog.get(cog.url, off, off + n - 1);
+  if (cog.comp !== 1) buf = await inflate(buf);
+  const bps = cog.bits / 8, need = L.tw * L.th * bps;
+  if (buf.byteLength < need) throw new Error('short tile in ' + cog.url.split('/').pop());
+  const bytes = new Uint8Array(buf.byteLength === need ? buf : buf.slice(0, need));
+  if (cog.pred === 2) undoHorizontal(bytes, L.tw, L.th, bps);
+  else if (cog.pred === 3) undoFloat(bytes, L.tw, L.th, bps);
+  return typedView(bytes.buffer, cog.bits, cog.fmt);
+}
+const validValue = (v, nodata) => v === v && v !== nodata && v > -30000;  // also rejects huge negative fill values
+
+/* ===================== MAP DATA ===================== */
+// Every layer is in the equirectangular projection of a 3,396,190 m sphere with no standard parallel, so
+// projected X and Y are just radius times longitude and latitude.
+const R_MARS = 3396190;
+const lonToX = (lon) => R_MARS * lon * DEG, latToY = (lat) => R_MARS * lat * DEG;
+const xToLon = (X) => X / R_MARS * RAD, yToLat = (Y) => Y / R_MARS * RAD;
+const S3 = 'https://astrogeo-ard.s3.us-west-2.amazonaws.com/mars/mro/';
+const ESP = S3 + 'hirise/controlled/dtm/ESP_045994_1985_ESP_046060_1985/';
+const PSP = S3 + 'hirise/controlled/dtm/PSP_002387_1985_PSP_003798_1985/';
+const CTX_PAIR = 'J03_045994_1986_XN_18N282W__J03_046060_1986_XN_18N282W';
+const CTX = S3 + 'ctx/controlled/usgs/' + CTX_PAIR + '/' + CTX_PAIR;
+const TREK = 'https://trek.nasa.gov/tiles/Mars/EQ/Mars_Viking_MDIM21_ClrMosaic_global_232m/1.0.0/default/default028mm/';
+const MMGIS = 'https://mars.nasa.gov/mmgis-maps/M20/Layers/json/';
+// Bottom to top. Where the two HiRISE images overlap, the one of the landing site wins.
+const IMAGES = [
+  { id: 'mdim', group: 'viking', label: 'Viking MDIM 2.1', trek: true, rank: 3 },
+  { id: 'ctx', group: 'ctx', label: 'CTX J03_045994_1986, 20 m', url: CTX + '_orthoimage.tif', rank: 2 },
+  { id: 'psp', group: 'hirise', label: 'HiRISE PSP_002387_1985, 25 cm', url: PSP + 'PSP_002387_1985_RED_A_01_ORTHO.tif', rank: 1 },
+  { id: 'esp', group: 'hirise', label: 'HiRISE ESP_045994_1985, 25 cm', url: ESP + 'ESP_045994_1985_RED_A_01_ORTHO.tif', rank: 0 },
+].map((L) => ({ ...L, ready: false, failed: null }));
+// Finest first, for elevation lookups.
+const DTMS = [
+  { id: 'esp-dtm', label: 'HiRISE DTM, 1 m', url: ESP + 'DTEEC_045994_1985_046060_1985_U01.tif', rank: 4 },
+  { id: 'psp-dtm', label: 'HiRISE DTM, 1 m', url: PSP + 'DTEEC_002387_1985_003798_1985_A01.tif', rank: 5 },
+  { id: 'ctx-dtm', label: 'CTX DTM, 20 m', url: CTX + '_dtm.tif', rank: 6 },
+].map((L) => ({ ...L, ready: false, failed: null }));
+
+function trekLevels() {  // the Trek tile matrix default028mm: 2^(z+1) x 2^z tiles of 256 px from (-180, 90)
+  const out = [];
+  for (let z = 7; z >= 0; z--) {
+    const p = Math.PI * R_MARS / (256 * 2 ** z);
+    out.push({ z, w: 512 * 2 ** z, h: 256 * 2 ** z, tw: 256, th: 256, across: 2 ** (z + 1), down: 2 ** z, px: p, py: p, x0: -Math.PI * R_MARS, y0: Math.PI * R_MARS / 2 });
+  }
+  return out;
+}
+const trekTileFor = (lon, lat, z) => ({ col: Math.floor((lon + 180) / 360 * 2 ** (z + 1)), row: Math.floor((90 - lat) / 180 * 2 ** z) });
+// The coarsest level that is still at least as sharp as the screen, allowing it to be a little soft.
+function levelFor(levels, metresPerDevicePx) {
+  let best = 0;
+  for (let i = 0; i < levels.length; i++) if (levels[i].py <= metresPerDevicePx * 1.3) best = i;
+  return best;
+}
+// The part of tile (tx, ty) inside the image: GDAL pads edge tiles out to full size, with zeros, not no-data.
+const tileExtent = (lv, tx, ty) => ({ vw: Math.min(lv.tw, lv.w - tx * lv.tw), vh: Math.min(lv.th, lv.h - ty * lv.th) });
+function makeStretch(tiles, nodata) {  // a linear stretch from the 1st to the 99.5th percentile; tiles are [array, stride, vw, vh]
+  const vals = [];
+  for (const [a, stride, vw, vh] of tiles) {
+    for (let y = 0; y < vh; y++) for (let x = 0; x < vw; x += 2) { const v = a[y * stride + x]; if (validValue(v, nodata)) vals.push(v); }
+  }
+  if (!vals.length) return { lo: 0, hi: 1 };
+  vals.sort((x, y) => x - y);
+  const lo = vals[Math.floor(vals.length * 0.01)], hi = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.995))];
+  return { lo, hi: hi > lo ? hi : lo + 1 };
+}
+function grayImage(a, w, h, st, nodata) {
+  const img = new ImageData(w, h), px = new Uint32Array(img.data.buffer), s = 255 / (st.hi - st.lo);
+  for (let i = 0; i < w * h; i++) {
+    const v = a[i];
+    if (validValue(v, nodata)) px[i] = 0xff000000 | clamp(Math.round((v - st.lo) * s), 0, 255) * 0x10101;
+  }
+  return img;
+}
+// Slope from differences across a pixel's neighbours (central inside, one-sided at the edges), within the
+// vw x vh part of a tile with rows of `stride` pixels; dx and dy are the ground size of a pixel, in metres.
+function gradient(z, stride, vw, vh, x, y, dx, dy, nodata) {
+  const x0 = Math.max(x - 1, 0), x1 = Math.min(x + 1, vw - 1), y0 = Math.max(y - 1, 0), y1 = Math.min(y + 1, vh - 1);
+  if (x0 === x1 || y0 === y1) return null;   // a strip one pixel wide has no slope across it
+  const e = z[y * stride + x1], wv = z[y * stride + x0], n = z[y0 * stride + x], s = z[y1 * stride + x];
+  if (!validValue(e, nodata) || !validValue(wv, nodata) || !validValue(n, nodata) || !validValue(s, nodata)) return null;
+  return [(e - wv) / ((x1 - x0) * dx), (n - s) / ((y1 - y0) * dy)];
+}
+function slopeDeg(z, stride, vw, vh, x, y, dx, dy, nodata) {
+  const g = gradient(z, stride, vw, vh, x, y, dx, dy, nodata);
+  return g ? Math.atan(Math.hypot(g[0], g[1])) * RAD : null;
+}
+const rgba32 = (r, g, b, a) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;   // one canvas pixel, as a little-endian 32-bit word
+const SLOPE_COLORS = [[5, 0], [10, rgba32(61, 220, 132, 150)], [15, rgba32(240, 230, 46, 165)], [20, rgba32(255, 156, 46, 180)], [25, rgba32(255, 58, 58, 190)], [90, rgba32(224, 58, 255, 200)]];
+function terrainImage(kind, z, lv, vw, vh, nodata, kx) {
+  const w = lv.tw, img = new ImageData(w, lv.th), px = new Uint32Array(img.data.buffer);
+  // Light from the northwest, 45 deg up. Flat ground comes out mid-grey, which a soft-light blend leaves alone;
+  // coarse levels smooth the slopes away, so their relief is exaggerated.
+  const dx = lv.px * kx, dy = lv.py, L = [-0.5, 0.5, Math.SQRT1_2], ex = clamp(Math.sqrt(lv.py), 1, 8);
+  for (let y = 0; y < vh; y++) for (let x = 0; x < vw; x++) {
+    const g = gradient(z, w, vw, vh, x, y, dx, dy, nodata);
+    if (!g) continue;
+    if (kind === 'shade') {
+      const gx = g[0] * ex, gy = g[1] * ex, lit = (-gx * L[0] - gy * L[1] + L[2]) / Math.sqrt(1 + gx * gx + gy * gy);
+      px[y * w + x] = 0xff000000 | clamp(Math.round(128 + 320 * (lit - L[2])), 0, 255) * 0x10101;
+    } else {
+      const s = Math.atan(Math.hypot(g[0], g[1])) * RAD;
+      let c = 0;
+      for (const [lim, col] of SLOPE_COLORS) if (s < lim) { c = col; break; }
+      px[y * w + x] = c;
+    }
+  }
+  return img;
+}
+
+// Tile caches. Bitmaps are drawn; elevation arrays are sampled for the readout and shaded on demand.
+const EMPTY = { empty: true };
+const bitmaps = new Map(), arrays = new Map(), arrayLoads = new Map(), failures = new Map();
+const BITMAP_LIMIT = 96, ARRAY_LIMIT = 32;
+function lruGet(map, key) { const v = map.get(key); if (v !== undefined) { map.delete(key); map.set(key, v); } return v; }
+function lruPut(map, key, v, limit) {
+  map.delete(key); map.set(key, v);
+  for (const [k, old] of map) { if (map.size <= limit) break; if (old && old.close) old.close(); map.delete(k); }
+}
+const jobs = { pending: new Map(), running: new Map(), max: 6 };
+function want(key, pri, run) {
+  if (bitmaps.has(key) || jobs.running.has(key)) return;
+  const f = failures.get(key);
+  if (f && performance.now() - f < 30000) return;
+  const p = jobs.pending.get(key);
+  if (!p || pri < p.pri) jobs.pending.set(key, { pri, run });
+}
+function pump() {
+  while (jobs.running.size < jobs.max && jobs.pending.size) {
+    let key = null, job = null;
+    for (const [k, j] of jobs.pending) if (!job || j.pri < job.pri) { key = k; job = j; }
+    jobs.pending.delete(key);
+    const p = Promise.resolve().then(job.run).then((bmp) => { lruPut(bitmaps, key, bmp, BITMAP_LIMIT); failures.delete(key); },
+      (e) => { failures.set(key, performance.now()); noteMapError(e); });
+    jobs.running.set(key, p);
+    p.finally(() => { jobs.running.delete(key); requestRender(); pump(); });
+  }
+  updateMapStatus();
+}
+function dtmArray(D, k, tx, ty) {
+  const key = D.id + '/' + k + '/' + tx + '/' + ty, have = lruGet(arrays, key);
+  if (have !== undefined) return Promise.resolve(have);
+  if (!arrayLoads.has(key)) {
+    arrayLoads.set(key, readTile(D.cog, k, tx, ty)
+      .then((a) => { lruPut(arrays, key, a, ARRAY_LIMIT); return a; })
+      .finally(() => arrayLoads.delete(key)));
+  }
+  return arrayLoads.get(key);
+}
+async function imageBitmap(L, k, tx, ty) {
+  const lv = L.levels[k];
+  if (L.trek) {
+    const r = await fetch(TREK + lv.z + '/' + ty + '/' + tx + '.jpg', { credentials: 'omit' });
+    if (r.status === 404) return EMPTY;
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' from Mars Trek');
+    return createImageBitmap(await r.blob());
+  }
+  const a = await readTile(L.cog, k, tx, ty);
+  return a ? createImageBitmap(grayImage(a, lv.tw, lv.th, L.stretch, L.cog.nodata)) : EMPTY;
+}
+async function terrainBitmap(D, kind, k, tx, ty) {
+  const lv = D.levels[k], z = await dtmArray(D, k, tx, ty);
+  if (!z) return EMPTY;
+  const kx = Math.cos((lv.y0 - (ty + 0.5) * lv.th * lv.py) / R_MARS), { vw, vh } = tileExtent(lv, tx, ty);
+  return createImageBitmap(terrainImage(kind, z, lv, vw, vh, D.cog.nodata, kx));
+}
+async function initImage(L) {
+  if (L.trek) { L.levels = trekLevels(); L.ready = true; return; }
+  L.cog = await openCOG(L.url);
+  L.levels = L.cog.levels; L.bounds = L.cog.bounds;
+  // The coarsest level is a tile or two of the whole image: it sets the contrast stretch, and it is drawn
+  // under the sharper tiles while they load.
+  const k = L.levels.length - 1, lv = L.levels[k], tiles = [];
+  for (let ty = 0; ty < lv.down; ty++) for (let tx = 0; tx < lv.across; tx++) tiles.push([tx, ty, await readTile(L.cog, k, tx, ty)]);
+  L.stretch = makeStretch(tiles.filter((t) => t[2]).map(([tx, ty, a]) => { const e = tileExtent(lv, tx, ty); return [a, lv.tw, e.vw, e.vh]; }), L.cog.nodata);
+  for (const [tx, ty, a] of tiles) {
+    lruPut(bitmaps, L.id + '/' + k + '/' + tx + '/' + ty, a ? await createImageBitmap(grayImage(a, lv.tw, lv.th, L.stretch, L.cog.nodata)) : EMPTY, BITMAP_LIMIT);
+  }
+  L.ready = true;
+}
+async function initDTM(D) {
+  D.cog = await openCOG(D.url);
+  D.levels = D.cog.levels; D.bounds = D.cog.bounds; D.ready = true;
+}
+const inBounds = (b, X, Y) => b && X >= b.left && X <= b.right && Y <= b.top && Y >= b.bottom;
+function tileAt(lv, X, Y) {
+  const col = (X - lv.x0) / lv.px, row = (lv.y0 - Y) / lv.py, tx = Math.floor(col / lv.tw), ty = Math.floor(row / lv.th);
+  return { tx, ty, x: Math.floor(col - tx * lv.tw), y: Math.floor(row - ty * lv.th) };
+}
+// Elevation and slope at a point, from the sharpest elevation tile already loaded there.
+function sampleTerrain(X, Y) {
+  for (const D of DTMS) {
+    if (!D.ready || !inBounds(D.bounds, X, Y)) continue;
+    for (let k = 0; k < D.levels.length; k++) {
+      const lv = D.levels[k], t = tileAt(lv, X, Y), z = arrays.get(D.id + '/' + k + '/' + t.tx + '/' + t.ty);
+      if (!z) continue;
+      const v = z[t.y * lv.tw + t.x], { vw, vh } = tileExtent(lv, t.tx, t.ty);
+      if (!validValue(v, D.cog.nodata)) break;
+      return { z: v, slope: slopeDeg(z, lv.tw, vw, vh, t.x, t.y, lv.px * Math.cos(Y / R_MARS), lv.py, D.cog.nodata), D, res: lv.py };
+    }
+  }
+  return null;
+}
+// Loads the elevation tile under a point, at the level that suits the given resolution.
+function loadTerrainAt(X, Y, metresPerPx) {
+  const D = DTMS.find((d) => d.ready && inBounds(d.bounds, X, Y));
+  if (!D) return Promise.resolve(null);
+  const k = metresPerPx === 0 ? 0 : levelFor(D.levels, metresPerPx), t = tileAt(D.levels[k], X, Y);
+  if (t.tx < 0 || t.ty < 0 || t.tx >= D.levels[k].across || t.ty >= D.levels[k].down) return Promise.resolve(null);
+  return dtmArray(D, k, t.tx, t.ty).catch((e) => { noteMapError(e); return null; });
+}
+
+/* ===================== NASA TRAVERSE ===================== */
+const num = (v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+function parseWaypoints(fc) {
+  const out = [];
+  for (const f of (fc && Array.isArray(fc.features) ? fc.features : [])) {
+    const p = f && f.properties;
+    const lon = p ? num(p.lon) : NaN, lat = p ? num(p.lat) : NaN;
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    out.push({ sol: num(p.sol), rmc: String(p.RMC || ''), lon, lat, X: lonToX(lon), Y: latToY(lat), elev: num(p.elev_geoid), yaw: num(p.yaw), dist: num(p.dist_total_m) });
+  }
+  return out;
+}
+function parseTraverse(fc) {
+  const out = [];
+  for (const f of (fc && Array.isArray(fc.features) ? fc.features : [])) {
+    const c = f && f.geometry && f.geometry.type === 'LineString' ? f.geometry.coordinates : null;
+    if (!Array.isArray(c)) continue;
+    const a = new Float64Array(c.length * 2);
+    let n = 0;
+    for (const q of c) if (Array.isArray(q) && Number.isFinite(num(q[0])) && Number.isFinite(num(q[1]))) { a[n++] = lonToX(num(q[0])); a[n++] = latToY(num(q[1])); }
+    if (n >= 4) out.push(a.subarray(0, n));
+  }
+  return out;
+}
+
+/* ===================== STATE ===================== */
+// The sandbox rover: Perseverance's first pose after landing (RMC 3_0, sol 13), from NASA's waypoints.
+const ROVER = { lat: 18.44462715, lon: 77.45088572, radiusKm: 3391.93653, heading: 130.881569, rmc: '3_0' };
+ROVER.X = lonToX(ROVER.lon); ROVER.Y = latToY(ROVER.lat);
+const STORE_KEY = 'mars-rover-ops:v1';
+const PERSIST = location.hash !== '#test';   // the self-test leaves storage alone
+const clock = makeClock();
+const layerOn = { hirise: true, ctx: true, viking: true, shade: false, slope: false, traverse: true, waypoints: true, coverage: false };
+const view = { X: ROVER.X, Y: ROVER.Y, mpp: 2 };    // map centre (projected metres) and ground metres per CSS pixel
+const MPP_MIN = 0.04, MPP_MAX = 30000;
+let sched = null, traverse = null, roverTerrain = null, tab = 'map';
+const jumps = [];
+function loadState() {
+  if (!PERSIST) return;
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (!s || s.v !== 1) return;
+    if (Number.isFinite(s.offset) && s.offset >= 0) clock.offset = s.offset;
+    if (s.view && [s.view.X, s.view.Y, s.view.mpp].every(Number.isFinite)) Object.assign(view, { X: s.view.X, Y: s.view.Y, mpp: clamp(s.view.mpp, MPP_MIN, MPP_MAX) });
+    if (s.layers) for (const k in layerOn) if (typeof s.layers[k] === 'boolean') layerOn[k] = s.layers[k];
+    if (['map', 'comms', 'rover', 'log'].includes(s.tab)) tab = s.tab;
+  } catch (e) { warn('could not read saved state', e); }
+}
+function saveState() {
+  if (!PERSIST) return;
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
+}
+function ensureSchedule(now) {
+  if (sched && now > sched.t0 + 0.25 * SOL_MS && now < sched.t1 - 1.25 * SOL_MS) return;
+  sched = buildSchedule(ROVER, now - 1.25 * SOL_MS, now + 2.5 * SOL_MS);
+  shown.delete('windows'); shown.delete('log');
+}
+
+/* ===================== MAP VIEW AND RENDERING ===================== */
+const mapCanvas = $('map');
+let renderQueued = false, mapErrors = [];
+const kView = () => Math.max(0.2, Math.cos(view.Y / R_MARS));
+function requestRender() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(renderMap); } }
+function sizeCanvas(c) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return dpr;
+}
+function noteMapError(e) {
+  warn('map data', e);
+  mapErrors.push({ t: performance.now(), msg: e && e.message ? e.message : String(e) });
+  updateMapStatus();
+}
+function updateMapStatus() {
+  const busy = jobs.running.size + jobs.pending.size, now = performance.now();
+  mapErrors = mapErrors.filter((e) => now - e.t < 15000);
+  const offline = [...IMAGES, ...DTMS].filter((L) => L.failed).length;
+  let s = busy ? 'Streaming ' + busy + ' tile' + (busy === 1 ? '' : 's') + '…' : '';
+  if (offline) s += (s ? ' ' : '') + "Can't reach the map archives: the map needs a network connection.";
+  else if (mapErrors.length) s += (s ? ' ' : '') + 'Some tiles failed: ' + mapErrors[mapErrors.length - 1].msg;
+  setText('map-status', s);
+}
+function screenToWorld(sx, sy) {
+  const W = mapCanvas.clientWidth, H = mapCanvas.clientHeight;
+  return { X: view.X + (sx - W / 2) * view.mpp / kView(), Y: view.Y - (sy - H / 2) * view.mpp };
+}
+// Draws a tiled pyramid: any coarser tiles already loaded first, as a stand-in, then the level that suits
+// the zoom, asking for what's missing.
+function drawPyramid(ctx, P, prefix, load, rank, W, H, dpr, k) {
+  if (!P.levels) return;
+  const xL = view.X - W / 2 * view.mpp / k, xR = view.X + W / 2 * view.mpp / k, yT = view.Y + H / 2 * view.mpp, yB = view.Y - H / 2 * view.mpp;
+  const b = P.bounds;
+  if (b && (b.right < xL || b.left > xR || b.bottom > yT || b.top < yB)) return;
+  if (b && (b.right - b.left) * k / view.mpp < 3) return;
+  const target = levelFor(P.levels, view.mpp / dpr), sx = (X) => (X - view.X) * k / view.mpp + W / 2, sy = (Y) => (view.Y - Y) / view.mpp + H / 2;
+  const snap = (v) => Math.round(v * dpr) / dpr;
+  for (let lev = P.levels.length - 1; lev >= target; lev--) {
+    const lv = P.levels[lev], spanX = lv.tw * lv.px, spanY = lv.th * lv.py;
+    const tx0 = Math.max(0, Math.floor((xL - lv.x0) / spanX)), tx1 = Math.min(lv.across - 1, Math.floor((xR - lv.x0) / spanX));
+    const ty0 = Math.max(0, Math.floor((lv.y0 - yT) / spanY)), ty1 = Math.min(lv.down - 1, Math.floor((lv.y0 - yB) / spanY));
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 200) continue;
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      const key = prefix + '/' + lev + '/' + tx + '/' + ty, bmp = bitmaps.get(key);
+      if (bmp && !bmp.empty) {
+        const sw = Math.min(lv.tw, lv.w - tx * lv.tw), sh = Math.min(lv.th, lv.h - ty * lv.th);
+        const X0 = lv.x0 + tx * spanX, Y0 = lv.y0 - ty * spanY, a = snap(sx(X0)), c = snap(sy(Y0));
+        ctx.drawImage(bmp, 0, 0, sw, sh, a, c, snap(sx(X0 + sw * lv.px)) - a, snap(sy(Y0 - sh * lv.py)) - c);
+      } else if (!bmp && lev === target) {
+        const cx = (tx + 0.5) * spanX + lv.x0, cy = lv.y0 - (ty + 0.5) * spanY;
+        want(key, rank * 1e7 + Math.hypot((cx - view.X) * k, cy - view.Y) / view.mpp, () => load(lev, tx, ty));
+      }
+    }
+  }
+}
+function renderMap() {
+  renderQueued = false;
+  const c = mapCanvas, dpr = sizeCanvas(c), W = c.clientWidth, H = c.clientHeight;
+  if (!W || !H) return;
+  const ctx = c.getContext('2d'), k = kView();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#030507'; ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = true;
+  jobs.pending.clear();
+  for (const L of IMAGES) {
+    if (!layerOn[L.group]) continue;
+    if (!L.ready) { initLayer(L, initImage); continue; }
+    drawPyramid(ctx, L, L.id, (lev, tx, ty) => imageBitmap(L, lev, tx, ty), L.rank, W, H, dpr, k);
+  }
+  for (const D of DTMS) if (!D.ready) initLayer(D, initDTM);
+  const imagery = IMAGES.some((L) => layerOn[L.group]);
+  for (const kind of ['shade', 'slope']) {
+    if (!layerOn[kind]) continue;
+    ctx.globalAlpha = kind === 'shade' ? 1 : 0.75;
+    ctx.globalCompositeOperation = kind === 'shade' && imagery ? 'soft-light' : 'source-over';
+    for (let i = DTMS.length - 1; i >= 0; i--) {
+      const D = DTMS[i];
+      if (D.ready) drawPyramid(ctx, D, kind + ':' + D.id, (lev, tx, ty) => terrainBitmap(D, kind, lev, tx, ty), D.rank, W, H, dpr, k);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  drawVectors(ctx, W, H, k);
+  pump();
+}
+const layerInits = new Map();
+function initLayer(L, fn) {
+  if (layerInits.has(L.id)) return;
+  if (L.failed && performance.now() - L.failed < 30000) return;
+  layerInits.set(L.id, fn(L).then(() => { L.failed = null; }, (e) => { L.failed = performance.now(); noteMapError(e); })
+    .finally(() => { layerInits.delete(L.id); requestRender(); if (L.cog && DTMS.includes(L)) refreshRoverTerrain(); }));
+}
+function drawVectors(ctx, W, H, k) {
+  const sx = (X) => (X - view.X) * k / view.mpp + W / 2, sy = (Y) => (view.Y - Y) / view.mpp + H / 2;
+  const onScreen = (x, y, m = 40) => x > -m && y > -m && x < W + m && y < H + m;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (layerOn.coverage) {
+    ctx.setLineDash([6, 4]); ctx.lineWidth = 1; ctx.font = '11px ' + MONO; ctx.textBaseline = 'top';
+    for (const L of [...IMAGES, ...DTMS]) {
+      if (!L.bounds) continue;
+      const a = sx(L.bounds.left), b = sy(L.bounds.top), w = sx(L.bounds.right) - a, h = sy(L.bounds.bottom) - b;
+      if (w < 4) continue;
+      ctx.strokeStyle = L.id.includes('dtm') ? 'rgba(255,176,46,.6)' : 'rgba(79,195,247,.7)';
+      ctx.strokeRect(a, b, w, h);
+      if (!L.id.includes('dtm')) { ctx.fillStyle = 'rgba(79,195,247,.9)'; ctx.fillText(L.label, a + 4, b + 4); }
+    }
+    ctx.setLineDash([]);
+  }
+  if (traverse && layerOn.traverse) {
+    ctx.beginPath();
+    for (const path of traverse.paths) {
+      let lx = NaN, ly = NaN;
+      for (let i = 0; i < path.length; i += 2) {
+        const x = sx(path[i]), y = sy(path[i + 1]);
+        if (i === 0) ctx.moveTo(x, y);
+        else if (Math.abs(x - lx) + Math.abs(y - ly) < 1.5 && i < path.length - 2) continue;
+        else ctx.lineTo(x, y);
+        lx = x; ly = y;
+      }
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.strokeStyle = '#ff9445'; ctx.lineWidth = 2; ctx.stroke();
+  }
+  if (traverse && layerOn.waypoints) {
+    const taken = new Set(), cell = (x, y) => Math.floor(x / 70) + ',' + Math.floor(y / 18);
+    ctx.font = '11px ' + MONO; ctx.textBaseline = 'middle';
+    for (let i = traverse.waypoints.length - 1; i >= 0; i--) {
+      const p = traverse.waypoints[i], x = sx(p.X), y = sy(p.Y);
+      if (!onScreen(x, y)) continue;
+      ctx.fillStyle = '#ffd2a8'; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 2 * Math.PI); ctx.fill();
+      const key = cell(x + 6, y);
+      if (taken.has(key)) continue;
+      taken.add(key);
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText('sol ' + p.sol, x + 7, y + 1);
+      ctx.fillStyle = '#ffd2a8'; ctx.fillText('sol ' + p.sol, x + 6, y);
+    }
+  }
+  // The real rover, at its latest published waypoint.
+  if (traverse && traverse.waypoints.length) {
+    const p = traverse.waypoints[traverse.waypoints.length - 1], x = sx(p.X), y = sy(p.Y);
+    if (onScreen(x, y, 200)) {
+      ctx.fillStyle = '#ff9445'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y - 8); ctx.lineTo(x + 8, y); ctx.lineTo(x, y + 8); ctx.lineTo(x - 8, y); ctx.closePath(); ctx.stroke(); ctx.fill();
+      label(ctx, 'Perseverance, sol ' + p.sol + ' (real)', x + 12, y, '#ffb27a');
+    }
+  }
+  // Octavia E. Butler Landing, and the sandbox rover parked on it.
+  const rx = sx(ROVER.X), ry = sy(ROVER.Y);
+  if (onScreen(rx, ry, 200)) {
+    const len = 3 / view.mpp, wid = 2.7 / view.mpp;
+    ctx.save(); ctx.translate(rx, ry); ctx.rotate(ROVER.heading * DEG);
+    if (len >= 10) {
+      ctx.fillStyle = 'rgba(61,220,132,.35)'; ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1.5;
+      ctx.fillRect(-wid / 2, -len / 2, wid, len); ctx.strokeRect(-wid / 2, -len / 2, wid, len);
+      ctx.beginPath(); ctx.moveTo(-wid / 3, -len / 2 + wid / 5); ctx.lineTo(0, -len / 2 - wid / 4); ctx.lineTo(wid / 3, -len / 2 + wid / 5); ctx.stroke();
+    } else {
+      ctx.fillStyle = '#3ddc84'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath(); ctx.stroke(); ctx.fill();
+    }
+    ctx.restore();
+    label(ctx, 'Perseverance (sandbox)', rx + Math.max(12, len / 2 + 6), ry, '#8ff0b6');
+  }
+  // Scale bar and north arrow.
+  const target = 110 * view.mpp, p10 = 10 ** Math.floor(Math.log10(target));
+  const metres = [1, 2, 5, 10].map((m) => m * p10).filter((v) => v <= target).pop(), len = metres / view.mpp, y0 = H - 40;
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(W - len - 26, y0 - 16, len + 18, 26);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(W - len - 18, y0 - 4); ctx.lineTo(W - len - 18, y0); ctx.lineTo(W - 18, y0); ctx.lineTo(W - 18, y0 - 4); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = '11px ' + MONO; ctx.textBaseline = 'bottom'; ctx.textAlign = 'center';
+  ctx.fillText(metres >= 1000 ? metres / 1000 + ' km' : metres >= 1 ? metres + ' m' : metres * 100 + ' cm', W - len / 2 - 18, y0 - 4);
+  ctx.textBaseline = 'middle'; ctx.fillText('N', W - 20, H - 82); ctx.beginPath(); ctx.moveTo(W - 20, H - 74); ctx.lineTo(W - 20, H - 56); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W - 24, H - 68); ctx.lineTo(W - 20, H - 74); ctx.lineTo(W - 16, H - 68); ctx.stroke();
+  ctx.textAlign = 'start';
+}
+const MONO = getComputedStyle(document.documentElement).getPropertyValue('--mono') || 'monospace';
+function label(ctx, text, x, y, color) {
+  ctx.font = '600 12px ' + MONO; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(text, x, y);
+  ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+function zoomAt(sx, sy, factor) {
+  const before = screenToWorld(sx, sy);
+  view.mpp = clamp(view.mpp / factor, MPP_MIN, MPP_MAX);
+  const after = screenToWorld(sx, sy);
+  view.X += before.X - after.X; view.Y += before.Y - after.Y;
+  clampView(); requestRender();
+}
+function panBy(dx, dy) { view.X -= dx * view.mpp / kView(); view.Y += dy * view.mpp; clampView(); requestRender(); }
+function clampView() {
+  view.X = clamp(view.X, -Math.PI * R_MARS, Math.PI * R_MARS);
+  view.Y = clamp(view.Y, -Math.PI / 2 * R_MARS, Math.PI / 2 * R_MARS);
+}
+function goTo(X, Y, mpp) { view.X = X; view.Y = Y; view.mpp = mpp; clampView(); requestRender(); }
+let hoverTimer = 0, lastPoint = null;
+function showReadout(sx, sy) {
+  lastPoint = { sx, sy };
+  const { X, Y } = screenToWorld(sx, sy), t = sampleTerrain(X, Y);
+  let s = fmtLat(yToLat(Y)) + ' ' + fmtLon(xToLon(X));
+  if (t) s += ' · ' + t.z.toFixed(1) + ' m' + (t.slope !== null ? ' · slope ' + t.slope.toFixed(1) + '°' : '') + ' · ' + t.D.label.replace(/, .*/, '') + ' ' + (t.res < 10 ? t.res.toFixed(1) : t.res.toFixed(0)) + ' m';
+  setText('readout', s);
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => {
+    loadTerrainAt(X, Y, Math.max(view.mpp, 1)).then((z) => { if (z && lastPoint && lastPoint.sx === sx && lastPoint.sy === sy) showReadout(sx, sy); });
+  }, 250);
+}
+function setupMap() {
+  const pointers = new Map();
+  let pinch = null, moved = false;
+  const pos = (e) => { const r = mapCanvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const pinchState = () => { const [a, b] = [...pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  mapCanvas.addEventListener('pointerdown', (e) => {
+    mapCanvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, pos(e)); moved = false;
+    pinch = pointers.size === 2 ? pinchState() : null;
+    mapCanvas.classList.add('dragging');
+  });
+  mapCanvas.addEventListener('pointermove', (e) => {
+    const p = pointers.get(e.pointerId), q = pos(e);
+    if (!p) { if (e.pointerType === 'mouse') showReadout(q.x, q.y); return; }
+    if (Math.abs(q.x - p.x) + Math.abs(q.y - p.y) > 0) moved = true;
+    if (pointers.size === 1) panBy(q.x - p.x, q.y - p.y);
+    pointers.set(e.pointerId, q);
+    if (pointers.size === 2 && pinch) {
+      const n = pinchState();
+      panBy(n.x - pinch.x, n.y - pinch.y);
+      if (pinch.d > 0 && n.d > 0) zoomAt(n.x, n.y, n.d / pinch.d);
+      pinch = n;
+    }
+    if (e.pointerType === 'mouse') showReadout(q.x, q.y);
+  });
+  const up = (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const q = pos(e);
+    pointers.delete(e.pointerId);
+    pinch = pointers.size === 2 ? pinchState() : null;
+    if (!pointers.size) { mapCanvas.classList.remove('dragging'); if (!moved) showReadout(q.x, q.y); saveState(); }
+  };
+  mapCanvas.addEventListener('pointerup', up);
+  mapCanvas.addEventListener('pointercancel', up);
+  mapCanvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !pointers.size) { lastPoint = null; setText('readout', ''); } });
+  mapCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const q = pos(e);
+    zoomAt(q.x, q.y, Math.exp(-clamp(e.deltaY * (e.deltaMode === 1 ? 33 : 1), -300, 300) * 0.002));
+  }, { passive: false });
+  mapCanvas.addEventListener('dblclick', (e) => { const q = pos(e); zoomAt(q.x, q.y, 2); });
+  mapCanvas.addEventListener('keydown', (e) => {
+    const W = mapCanvas.clientWidth, H = mapCanvas.clientHeight, moves = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] };
+    if (moves[e.key]) panBy(...moves[e.key]);
+    else if (e.key === '+' || e.key === '=') zoomAt(W / 2, H / 2, 2);
+    else if (e.key === '-' || e.key === '_') zoomAt(W / 2, H / 2, 0.5);
+    else return;
+    e.preventDefault(); saveState();
+  });
+  const W2 = () => [mapCanvas.clientWidth / 2, mapCanvas.clientHeight / 2];
+  $('zoom-in').addEventListener('click', () => { zoomAt(...W2(), 2); saveState(); });
+  $('zoom-out').addEventListener('click', () => { zoomAt(...W2(), 0.5); saveState(); });
+  $('go-rover').addEventListener('click', () => { goTo(ROVER.X, ROVER.Y, 0.2); saveState(); });
+  $('go-crater').addEventListener('click', () => { goTo(lonToX(77.52), latToY(18.40), 55); saveState(); });
+  const goReal = () => {
+    const p = traverse && traverse.waypoints[traverse.waypoints.length - 1];
+    if (p) { goTo(p.X, p.Y, 6); tab = 'map'; showTab(); saveState(); }
+  };
+  $('go-real').addEventListener('click', goReal);
+  $('go-real2').addEventListener('click', goReal);
+  for (const box of document.querySelectorAll('#layers input[data-layer]')) {
+    box.checked = layerOn[box.dataset.layer];
+    box.addEventListener('change', () => { layerOn[box.dataset.layer] = box.checked; requestRender(); saveState(); });
+  }
+  new ResizeObserver(() => requestRender()).observe(mapCanvas);
+}
+function refreshRoverTerrain() {
+  loadTerrainAt(ROVER.X, ROVER.Y, 0).then((z) => {
+    if (!z) return;
+    roverTerrain = sampleTerrain(ROVER.X, ROVER.Y);
+  });
+}
+async function loadTraverse() {
+  try {
+    const [wp, tr] = await Promise.all(['M20_waypoints.json', 'M20_traverse.json'].map(async (f) => {
+      const r = await fetch(MMGIS + f, { credentials: 'omit' });
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + f);
+      return r.json();
+    }));
+    traverse = { waypoints: parseWaypoints(wp), paths: parseTraverse(tr) };
+    const p = traverse.waypoints[traverse.waypoints.length - 1];
+    if (p) {
+      const km = Math.hypot((p.X - ROVER.X) * Math.cos(ROVER.lat * DEG), p.Y - ROVER.Y) / 1000;
+      $('real-text').innerHTML = 'At its latest published stop, on <b>sol ' + esc(p.sol) + '</b>: site/drive ' + esc(p.rmc)
+        + ', <span class="mono">' + fmtLat(p.lat) + ' ' + fmtLon(p.lon) + '</span>, ' + (Number.isFinite(p.elev) ? p.elev.toFixed(1) + ' m, ' : '')
+        + (Number.isFinite(p.dist) ? (p.dist / 1000).toFixed(2) + ' km driven since landing, ' : '') + km.toFixed(1) + ' km from the sandbox rover. NASA publishes the traverse a few sols behind.';
+      $('go-real2').hidden = false;
+    } else $('real-text').textContent = 'NASA\'s traverse has no waypoints.';
+    requestRender();
+  } catch (e) {
+    warn('NASA traverse', e);
+    $('real-text').textContent = "Couldn't load NASA's traverse (" + e.message + '). It needs a network connection.';
+  }
+}
+
+/* ===================== MISSION UI ===================== */
+function windowAt(now) { return sched.windows.find((w) => w.start <= now && now < w.end) || null; }
+function roverState(now) {
+  const w = windowAt(now), awake = sched.awake.find((s) => s.a <= now && now < s.b), lm = (t) => fmtHours(lmst(t));
+  if (w && w.kind === 'uhf') return { chip: 'UHF PASS', cls: 'comm', text: 'Sending data up to ' + w.orbiter.id + ' over UHF. LOS in ' + fmtDur((w.end - now) / 1000) + '.' };
+  if (w) return { chip: 'X-BAND', cls: 'comm', text: 'High-gain antenna on Earth, listening for ' + w.dish + '. Window closes in ' + fmtDur((w.end - now) / 1000) + '.' };
+  if (awake) return { chip: 'AWAKE', cls: 'awake', text: 'Awake. Goes to sleep at ' + lm(awake.b) + ' LMST, in ' + fmtDur((awake.b - now) / 1000) + '.' };
+  const next = sched.awake.find((s) => s.a > now);
+  return { chip: 'ASLEEP', cls: 'asleep', text: next ? 'Asleep. Wakes at ' + lm(next.a) + ' LMST, in ' + fmtDur((next.a - now) / 1000) + ', for ' + next.why + '.' : 'Asleep.' };
+}
+function updateClock(now) {
+  const g = earthMars(now), sun = marsSun(now), sol = solAt(now), h = lmst(now);
+  setText('c-utc', fmtDOY(now));
+  setText('c-utc2', new Date(now).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }));
+  setText('c-sol', 'Sol ' + sol);
+  setText('c-lmst', fmtHours(h, true));
+  setText('c-mars2', 'LMST · LTST ' + fmtHours(ltst(now, ROVER.lon)) + ' · Ls ' + sun.Ls.toFixed(1) + '°');
+  const tip = 'Local mean and local true solar time at the rover. Solar longitude Ls ' + sun.Ls.toFixed(1) + '°: ' + SEASONS[Math.floor(sun.Ls / 90) % 4] + '.';
+  if ($('c-mars2').title !== tip) $('c-mars2').title = tip;
+  setText('c-owlt', fmtDur(g.owlt));
+  setText('c-light2', 'RTLT ' + fmtDur(2 * g.owlt) + ' · ' + g.au.toFixed(3) + ' AU · SEP ' + g.sep.toFixed(0) + '°');
+  setText('c-light3', '↓ sent ' + fmtUTC(now - g.owlt * 1000) + ' · ↑ lands ' + fmtUTC(now + g.owlt * 1000));
+  const w = windowAt(now), nx = nextWindow(sched, now - SKIP_LEAD), box = $('c-next-box');
+  const name = (x) => x.kind === 'uhf' ? x.orbiter.id : 'X-band';
+  if (w) {
+    setText('c-next-lbl', 'In contact');
+    setText('c-next', fmtDur((w.end - now) / 1000));
+    setText('c-next2', name(w) + ' · LOS ' + fmtUTC(w.end));
+    box.className = 'clk live';
+  } else if (nx) {
+    setText('c-next-lbl', 'Next contact');
+    setText('c-next', fmtDur((nx.start - now) / 1000));
+    setText('c-next2', name(nx) + ' · AOS ' + fmtUTC(nx.start) + ' · ' + fmtHours(lmst(nx.start)) + ' LMST');
+    box.className = 'clk' + (nx.start - now < 60000 ? ' soon' : '');
+  } else {
+    setText('c-next-lbl', 'Next contact'); setText('c-next', '—'); setText('c-next2', ''); box.className = 'clk';
+  }
+  const st = simStatus(clock);
+  setText('c-sim', st.label);
+  $('c-sim').className = st.cls;
+  $('realtime').hidden = st.cls === 'live';
+  const conj = $('conj');
+  conj.hidden = !(g.sep < 5);
+  if (g.sep < 5) setText('conj', 'Solar conjunction: from Earth, Mars is ' + g.sep.toFixed(1) + '° from the Sun. The corona scrambles radio signals, so commanding is suspended until it clears ' + CONJ_SEP + '°.');
+}
+function updateRover(now) {
+  const st = roverState(now), sun = sunAltAz(now, ROVER), earth = earthAltAz(now, ROVER), w = windowAt(now);
+  setText('rv-chip', st.chip);
+  $('rv-chip').className = 'chip ' + st.cls;
+  setText('rv-state', st.text);
+  setText('rv-rmc', 'RMC ' + ROVER.rmc + ' (Octavia E. Butler Landing)');
+  setText('rv-pos', fmtLat(ROVER.lat) + ' ' + fmtLon(ROVER.lon));
+  setText('rv-elev', roverTerrain ? roverTerrain.z.toFixed(1) + ' m (' + roverTerrain.D.label + ')' : '—');
+  setText('rv-tilt', roverTerrain && roverTerrain.slope !== null ? roverTerrain.slope.toFixed(1) + '° (slope of the ground)' : '—');
+  setText('rv-head', ROVER.heading.toFixed(1) + '° (from north, clockwise)');
+  setText('rv-sun', 'el ' + sun.alt.toFixed(1) + '° az ' + sun.az.toFixed(0) + '°' + (sun.alt < 0 ? ' · night' : ''));
+  setText('rv-earth', 'el ' + earth.alt.toFixed(1) + '° az ' + earth.az.toFixed(0) + '°' + (earth.alt < 0 ? ' · below the horizon' : ''));
+  setText('rv-hga', w && w.kind === 'dte' ? 'Tracking Earth' : 'Stowed');
+  setText('rv-uhf', w && w.kind === 'uhf' ? 'Transmitting to ' + w.orbiter.id : 'Idle');
+  let last = null;
+  for (const p of sched.passes) if (p.onEarth <= now && (!last || p.onEarth > last.onEarth)) last = p;
+  setText('rv-last', last ? last.orbiter.id + ' pass at ' + fmtHours(lmst(last.start)) + ' LMST, on Earth ' + fmtDur((now - last.onEarth) / 1000) + ' ago' : 'None in the last sol');
+  setText('rv-sclk', Math.floor((now - SCLK_EPOCH) / 1000).toString());
+}
+function updateComms(now) {
+  const list = sched.windows.filter((w) => w.end > now - 30 * MIN).slice(0, 12), lm = (t) => fmtHours(lmst(t));
+  const html = list.map((w) => {
+    const live = w.start <= now && now < w.end, past = w.end <= now;
+    const when = live ? 'LOS in ' + fmtDur((w.end - now) / 1000) : past ? 'ended ' + fmtDur((now - w.end) / 1000) + ' ago' : 'in ' + fmtDur((w.start - now) / 1000);
+    const bar = live ? '<div class="bar"><i style="width:' + ((now - w.start) / (w.end - w.start) * 100).toFixed(1) + '%"></i></div>' : '';
+    const times = '<div class="win-t">' + fmtDOY(w.start) + ' – ' + fmtUTC(w.end) + ' <span class="win-d">(' + fmtDur((w.end - w.start) / 1000) + ')</span></div>';
+    const cls = 'win ' + w.kind + (w.kind === 'uhf' ? ' ' + w.orbiter.id.toLowerCase() : '') + (live ? ' live' : '') + (past ? ' past' : '');
+    if (w.kind === 'uhf') {
+      return '<li class="' + cls + '"><div class="win-h"><b>UHF relay · ' + w.orbiter.id + '</b><span class="when">' + when + '</span></div>' + times
+        + '<div class="win-d">Sol ' + solAt(w.start) + ', ' + lm(w.start) + '–' + lm(w.end) + ' LMST · peaks at ' + w.maxEl.toFixed(0) + '° · about ' + Math.round(w.mbit) + ' Mbit</div>'
+        + '<div class="win-d">Reaches Earth about ' + fmtUTC(w.onEarth, false) + ' UTC, after light time and ' + fmtDur(w.orbiter.latency / 1000) + ' on board the orbiter</div>' + bar + '</li>';
+    }
+    return '<li class="' + cls + '"><div class="win-h"><b>X-band uplink · ' + esc(w.dish) + ' ' + w.station.name + ' ' + w.size + ' m</b><span class="when">' + when + '</span></div>' + times
+      + '<div class="win-d">Sol ' + w.sol + ', ' + lm(w.start) + '–' + lm(w.end) + ' LMST · Earth ' + w.earthEl.toFixed(0) + '° up at the rover, Mars ' + w.marsEl.toFixed(0) + '° at ' + w.station.name + '</div>'
+      + '<div class="win-d">' + w.dish + ' transmits ' + fmtUTC(w.start - w.owlt, false) + '–' + fmtUTC(w.end - w.owlt, false) + ' UTC, one light time earlier</div>' + bar + '</li>';
+  }).join('');
+  if (shown.get('windows') !== html) { shown.set('windows', html); $('windows').innerHTML = html || '<li class="note">No windows predicted in the next two sols.</li>'; }
+}
+function updateLog(now) {
+  const items = sched.events.filter((e) => e.t <= now).concat(jumps.filter((j) => j.t <= now)).sort((a, b) => b.t - a.t).slice(0, 80);
+  const key = items.length ? items[0].t + ':' + items.length : 'none';
+  if (shown.get('log') === key) return;
+  shown.set('log', key);
+  $('log').innerHTML = items.map((e) => '<li><span class="t">' + fmtDOY(e.t) + '<span>' + fmtSolTime(solAt(e.t), lmst(e.t)) + '</span></span><span class="k-' + e.kind + '">' + esc(e.text) + '</span></li>').join('');
+}
+function drawTimeline(now) {
+  const c = $('timeline'), dpr = sizeCanvas(c), W = c.clientWidth, H = c.clientHeight;
+  if (!W || !H) return false;
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0a1016'; ctx.fillRect(0, 0, W, H);
+  const t0 = now - 4 * HOUR, t1 = now + 20 * HOUR, L = 62, R = W - 10, x = (t) => L + (t - t0) / (t1 - t0) * (R - L);
+  const rows = ['SUN', 'EARTH', 'X-BAND', 'UHF', 'ROVER'], top = 22, rh = Math.max(9, (H - top - 18) / rows.length), rowY = (i) => top + i * rh;
+  ctx.font = '10px ' + MONO; ctx.textBaseline = 'middle';
+  rows.forEach((r, i) => {
+    ctx.fillStyle = '#5c6c7c'; ctx.fillText(r, 8, rowY(i) + rh / 2);
+    ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(L, rowY(i) + 1, R - L, rh - 2);
+  });
+  for (let px = L; px < R; px += 3) {
+    const t = t0 + (px - L) / (R - L) * (t1 - t0), s = sunAltAz(t, ROVER).alt, e = earthAltAz(t, ROVER).alt;
+    if (s > -15) { ctx.fillStyle = s > 0 ? 'hsl(36,85%,' + (14 + 44 * Math.sin(s * DEG)).toFixed(0) + '%)' : 'hsl(225,35%,' + (5 + (s + 15) * 0.6).toFixed(0) + '%)'; ctx.fillRect(px, rowY(0) + 2, 3, rh - 4); }
+    if (e > 0) { ctx.fillStyle = e >= EARTH_MIN_EL ? '#3f7fd6' : '#1f3b63'; ctx.fillRect(px, rowY(1) + 2, 3, rh - 4); }
+  }
+  const block = (a, b, row, color, text, lastEnd) => {
+    if (b < t0 || a > t1) return lastEnd;
+    const xa = x(Math.max(a, t0)), xb = x(Math.min(b, t1));
+    ctx.fillStyle = color; ctx.fillRect(xa, rowY(row) + 2, Math.max(2, xb - xa), rh - 4);
+    if (text && xb + 4 > lastEnd) { ctx.fillStyle = color; ctx.fillText(text, xb + 3, rowY(row) + rh / 2); return xb + 4 + ctx.measureText(text).width; }
+    return lastEnd;
+  };
+  let e2 = 0, e3 = 0;
+  for (const w of sched.windows) {
+    if (w.kind === 'dte') e2 = block(w.start, w.end, 2, '#3ddc84', w.dish, e2);
+    else e3 = block(w.start, w.end, 3, w.orbiter.color, w.orbiter.id, e3);
+  }
+  for (const s of sched.awake) block(s.a, s.b, 4, '#7f93a6', '', 0);
+  // LMST hours along the top, with the sol boundaries; every 6 hours where 3 would crowd them.
+  ctx.textAlign = 'center'; ctx.font = '10px ' + MONO;
+  const every = (R - L) / 24 < 24 ? 6 : 3;
+  for (let sol = solAt(t0), hr = Math.floor(lmst(t0)); ; hr++) {
+    if (hr === 24) { hr = 0; sol++; }
+    const t = lmstToMs(sol, hr);
+    if (t > t1) break;
+    if (t < t0) continue;
+    const xx = x(t);
+    const y0 = hr === 0 ? top - 7 : top - 4;   // a sol boundary starts just under its label
+    ctx.fillStyle = hr === 0 ? '#ffffff' : '#2a3846'; ctx.fillRect(xx, y0, 1, rowY(rows.length) - y0);
+    if (hr === 0) { ctx.fillStyle = '#fff'; ctx.fillText('SOL ' + sol, clamp(xx, L + 28, W - 30), 9); } else if (hr % every === 0) { ctx.fillStyle = '#8d9cab'; ctx.fillText(pad(hr), xx, 12); }
+  }
+  ctx.textAlign = 'start';
+  const g = earthMars(now), bottom = rowY(rows.length);
+  const marks = [['#5b9cf0', [3, 3], now - g.owlt * 1000, 'the signal arriving now left the rover', 'signal left'], ['#ff9445', [3, 3], now + g.owlt * 1000, 'a command sent now arrives', 'command lands'], ['#ffffff', [], now, 'now', 'now']];
+  for (const [color, dash, t] of marks) {
+    ctx.strokeStyle = color; ctx.setLineDash(dash); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x(t) + 0.5, top - 2); ctx.lineTo(x(t) + 0.5, bottom); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  let lx = L;
+  const ly = H - 8, k = marks.reduce((w, m) => w + 22 + ctx.measureText(m[3]).width, L) <= R ? 3 : 4;
+  for (const m of marks.slice().reverse()) {
+    const color = m[0], text = m[k];
+    ctx.fillStyle = color; ctx.fillRect(lx, ly - 4, 2, 9);
+    ctx.fillStyle = '#8d9cab'; ctx.fillText(text, lx + 6, ly);
+    lx += 22 + ctx.measureText(text).width;
+  }
+  ctx.textAlign = 'right'; ctx.fillStyle = '#5c6c7c';
+  if (R - lx > 150) ctx.fillText('hours are mission LMST', R, ly);
+  ctx.textAlign = 'start';
+  return true;
+}
+function showTab() {
+  document.body.dataset.tab = tab;
+  for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+  requestRender(); lastTimeline = -Infinity;
+}
+let lastTimeline = -Infinity;
+function tick() {
+  const now = clock.now();
+  ensureSchedule(now);
+  updateClock(now);
+  updateRover(now);
+  updateComms(now);
+  updateLog(now);
+  if (performance.now() - lastTimeline > 5000 && drawTimeline(now)) lastTimeline = performance.now();
+}
+function setupUI() {
+  $('skip').addEventListener('click', () => {
+    const r = skipToNext(clock, sched);
+    if (!r) return;
+    jumps.push({ t: r.to, kind: 'skip', text: 'Sim clock skipped ahead ' + fmtDur((r.to - r.from) / 1000) + ', to just before ' + (r.w.kind === 'uhf' ? r.w.orbiter.id + ' AOS' : 'the X-band window') });
+    lastTimeline = -Infinity; tick(); saveState();
+  });
+  $('realtime').addEventListener('click', () => {
+    const from = clock.now();
+    clock.offset = 0;
+    jumps.push({ t: clock.now(), kind: 'skip', text: 'Sim clock set back to real time, from ' + fmtDOY(from) });
+    lastTimeline = -Infinity; tick(); saveState();
+  });
+  for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => { tab = b.dataset.tab; showTab(); saveState(); });
+  new ResizeObserver(() => { lastTimeline = -Infinity; }).observe($('timeline'));
+  addEventListener('pagehide', saveState);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
+}
+
+/* ===================== SELF TEST (runs only with #test) ===================== */
+// Builds a tiled GeoTIFF in memory, the way GDAL lays one out, for the COG reader to read back.
+async function encodeTestTile(arr, tw, th, o) {
+  const bytes = new Uint8Array(arr.buffer.slice(0)), bps = o.bits / 8;
+  if (o.predictor === 2) {
+    const a = bps === 2 ? new Uint16Array(bytes.buffer) : new Uint32Array(bytes.buffer);
+    for (let y = 0; y < th; y++) for (let x = tw - 1; x > 0; x--) a[y * tw + x] -= a[y * tw + x - 1];
+  } else if (o.predictor === 3) {
+    const rb = tw * bps, tmp = new Uint8Array(rb);
+    for (let y = 0, off = 0; y < th; y++, off += rb) {
+      for (let i = 0; i < tw; i++) for (let b = 0; b < bps; b++) tmp[(bps - b - 1) * tw + i] = bytes[off + bps * i + b];
+      bytes.set(tmp, off);
+      for (let i = rb - 1; i > 0; i--) bytes[off + i] -= bytes[off + i - 1];
+    }
+  }
+  if (o.compression !== 8) return bytes;
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+}
+async function writeTestTiff(levels, o) {
+  const big = o.big, ENTRY = big ? 20 : 12, WORD = big ? 8 : 4, COUNT = big ? 8 : 2, SIZE = { 2: 1, 3: 2, 4: 4, 12: 8, 16: 8 };
+  for (const L of levels) { L.chunks = []; for (const t of L.tiles) L.chunks.push(await encodeTestTile(t, L.tw, L.th, o)); }
+  const ifds = levels.map((L, k) => {
+    const offType = big ? 16 : 4, e = [];
+    if (k) e.push([254, 4, [1]]);
+    e.push([256, 4, [L.w]], [257, 4, [L.h]], [258, 3, [o.bits]], [259, 3, [o.compression]], [262, 3, [1]], [277, 3, [1]], [284, 3, [1]],
+      [317, 3, [o.predictor]], [322, 3, [L.tw]], [323, 3, [L.th]], [324, offType, L.chunks.map(() => 0)], [325, offType, L.chunks.map((c) => c.length)], [339, 3, [o.fmt]]);
+    if (!k) e.push([33550, 12, [o.scale, o.scale, 0]], [33922, 12, [0, 0, 0, o.tie[0], o.tie[1], 0]]);
+    e.push([42113, 2, [...String(o.nodata)].map((ch) => ch.charCodeAt(0)).concat(0)]);
+    return e;
+  });
+  let pos = big ? 16 : 8;
+  const plan = ifds.map((e) => {
+    const at = pos;
+    pos += COUNT + e.length * ENTRY + WORD;
+    return { at, ext: e.map(([, type, vals]) => { const n = SIZE[type] * vals.length; if (n <= WORD) return -1; const p = pos; pos += n + (n & 1); return p; }) };
+  });
+  const tileAtPos = levels.map((L) => L.chunks.map((ch) => { const p = pos; pos += ch.length; return p; }));
+  ifds.forEach((e, k) => { e.find((x) => x[0] === 324)[2] = tileAtPos[k]; });
+  const buf = new ArrayBuffer(pos), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  const putWord = (p, v) => (big ? dv.setBigUint64(p, BigInt(v), true) : dv.setUint32(p, v, true));
+  const put = (p, type, v) => {
+    if (type === 2) dv.setUint8(p, v); else if (type === 3) dv.setUint16(p, v, true); else if (type === 4) dv.setUint32(p, v, true);
+    else if (type === 12) dv.setFloat64(p, v, true); else dv.setBigUint64(p, BigInt(v), true);
+  };
+  dv.setUint16(0, 0x4949, true); dv.setUint16(2, big ? 43 : 42, true);
+  if (big) { dv.setUint16(4, 8, true); dv.setUint16(6, 0, true); putWord(8, plan[0].at); } else putWord(4, plan[0].at);
+  ifds.forEach((e, k) => {
+    let p = plan[k].at;
+    if (big) putWord(p, e.length); else dv.setUint16(p, e.length, true);
+    p += COUNT;
+    e.forEach(([tag, type, vals], j) => {
+      dv.setUint16(p, tag, true); dv.setUint16(p + 2, type, true);
+      if (big) putWord(p + 4, vals.length); else dv.setUint32(p + 4, vals.length, true);
+      const vp = p + (big ? 12 : 8), ext = plan[k].ext[j];
+      if (ext >= 0) putWord(vp, ext);
+      vals.forEach((v, i) => put((ext >= 0 ? ext : vp) + i * SIZE[type], type, v));
+      p += ENTRY;
+    });
+    putWord(p, k + 1 < ifds.length ? plan[k + 1].at : 0);
+  });
+  levels.forEach((L, k) => L.chunks.forEach((ch, i) => u8.set(ch, tileAtPos[k][i])));
+  return buf;
+}
+async function cogRoundTrip(o, ok) {
+  const T = o.fmt === 3 ? Float32Array : Uint16Array, tw = 16, th = 16, name = (o.big ? 'BigTIFF' : 'TIFF') + ' ' + o.name;
+  const val = (x, y) => (o.fmt === 3 ? Math.fround(-2500 + x * 0.25 - y * 1.5 + Math.sin(x * y)) : (x * 37 + y * 101 + 1) & 0xffff);
+  const tiles = (w, h, f) => {
+    const out = [];
+    for (let ty = 0; ty < Math.ceil(h / th); ty++) for (let tx = 0; tx < Math.ceil(w / tw); tx++) {
+      const a = new T(tw * th);
+      for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) a[y * tw + x] = f(tx * tw + x, ty * th + y);
+      out.push(a);
+    }
+    return out;
+  };
+  const levels = [{ w: 40, h: 24, tw, th, tiles: tiles(40, 24, val) }, { w: 20, h: 12, tw, th, tiles: tiles(20, 12, (x, y) => val(2 * x, 2 * y)) }];
+  const buf = await writeTestTiff(levels, { ...o, scale: 0.5, tie: [1000, 2000], nodata: o.fmt === 3 ? -32767 : 0 });
+  let reads = 0;
+  const get = async (url, a, b) => { reads++; return buf.slice(a, Math.min(b + 1, buf.byteLength)); };
+  const cog = await openCOG('test.tif', get, 128);
+  ok(reads >= 2, name + ': a header bigger than the first read is read again, larger', reads);
+  ok(cog.levels.length === 2 && cog.levels[0].across === 3 && cog.levels[0].down === 2, name + ': two levels of 3 x 2 and 2 x 1 tiles', JSON.stringify(cog.levels.map((l) => [l.across, l.down])));
+  ok(cog.levels[1].px === 1 && cog.bounds.left === 1000 && cog.bounds.right === 1020 && cog.bounds.bottom === 1988, name + ': georeferencing of both levels', JSON.stringify([cog.levels[1].px, cog.bounds]));
+  ok(cog.nodata === (o.fmt === 3 ? -32767 : 0), name + ': no-data value', cog.nodata);
+  const edge = await readTile(cog, 0, 2, 1);
+  let bad = 0;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (edge[y * tw + x] !== val(32 + x, 16 + y)) bad++;
+  ok(edge instanceof T && bad === 0, name + ': an edge tile reads back exactly', bad + ' wrong pixels');
+  const over = await readTile(cog, 1, 1, 0);
+  ok(over[3 * tw + 2] === val(2 * 18, 2 * 3), name + ': an overview tile reads back', over[3 * tw + 2]);
+}
+async function selfTest() {
+  const fails = [];
+  let n = 0;
+  const ok = (cond, name, detail) => { n++; if (!cond) fails.push(name + (detail !== undefined ? ' — got ' + detail : '')); };
+  const near = (v, want, tol, name) => ok(Math.abs(v - want) <= tol, name + ': ' + want + ' ± ' + tol, v);
+  try {
+    // Formatting.
+    ok(fmtDOY(Date.UTC(2026, 11, 12, 2, 30, 15)) === '2026-346T02:30:15', 'day-of-year time', fmtDOY(Date.UTC(2026, 11, 12, 2, 30, 15)));
+    ok(fmtDOY(Date.UTC(2024, 11, 31, 23, 59, 59)) === '2024-366T23:59:59', 'day-of-year time in a leap year', fmtDOY(Date.UTC(2024, 11, 31, 23, 59, 59)));
+    ok(fmtDur(42) === '42s' && fmtDur(541) === '9m 01s' && fmtDur(3725) === '1h 02m' && fmtDur(90061) === '1d 01h', 'durations', [42, 541, 3725, 90061].map(fmtDur).join(', '));
+    ok(fmtHours(23.99999999) === '23:59' && fmtHours(3.0875, true) === '03:05:15', 'local times never round up to 24:00', fmtHours(23.99999999) + ', ' + fmtHours(3.0875, true));
+    ok(fmtSolTime(2066, 3.0875) === 'Sol-02066M03:05:15', 'sol and LMST in the Mars 2020 style', fmtSolTime(2066, 3.0875));
+    // Mars time.
+    near(msd(Date.UTC(2000, 0, 6)), 44795.9998, 0.0002, 'Mars Sol Date on 2000-01-06, from the Mars24 worked example');
+    near(msdToMs(msd(Date.UTC(2026, 11, 12, 2, 30))), Date.UTC(2026, 11, 12, 2, 30), 1, 'Mars Sol Date converts back to the same instant');
+    for (const [sclk, sol] of [[672718663, 65], [711419562, 501], [755712282, 1000], [800271231, 1502], [850081572, 2063], [850261009.371, 2065]]) {
+      ok(solAt(sclkToMs(sclk)) === sol, 'Perseverance clock stamp ' + sclk + ' is on sol ' + sol, solAt(sclkToMs(sclk)));
+    }
+    const s0 = solStart(2066);
+    ok(solAt(s0) === 2066 && solAt(s0 - 1000) === 2065, 'sol 2066 begins at local midnight at the landing site', solAt(s0) + ', ' + solAt(s0 - 1000));
+    near(lmst(lmstToMs(2066, 9.25, ROVER.lon), ROVER.lon), 9.25, 1e-6, 'a local time on a sol converts back');
+    // Earth and Mars.
+    near(earthMars(Date.UTC(2003, 7, 27, 9, 51)).au, 0.3727, 0.002, 'Earth-Mars distance at the 2003 close approach, AU');
+    const g20 = earthMars(Date.UTC(2020, 9, 6, 14, 18));
+    near(g20.au, 0.4149, 0.002, 'Earth-Mars distance at the 2020 close approach, AU');
+    near(g20.owlt, 207, 1.5, 'one-way light time at the 2020 close approach, s');
+    let minSep = 180, maxSme = 0;
+    for (let t = Date.UTC(2026, 0, 4); t <= Date.UTC(2026, 0, 14); t += 6 * HOUR) minSep = Math.min(minSep, earthMars(t).sep);
+    ok(minSep < 2, 'solar conjunction in January 2026: Mars within 2° of the Sun', minSep.toFixed(2));
+    for (let t = Date.UTC(2020, 0, 1); t < Date.UTC(2032, 0, 1); t += 5 * DAY) maxSme = Math.max(maxSme, earthMars(t).sme);
+    ok(maxSme > 45 && maxSme <= 48, 'from Mars, Earth strays at most about 47° from the Sun (2020-2031)', maxSme.toFixed(1));
+    // Two independent models of the Sun at the rover agree: Mars24 time of day, and the IAU rotation of Mars.
+    let worst = 0;
+    for (let i = 0; i < 30; i++) { const t = Date.UTC(2026, 11, 12) + i * 3.7 * HOUR; worst = Math.max(worst, Math.abs(sunAltAz(t, ROVER).alt - sunAltAzIAU(t, ROVER).alt)); }
+    ok(worst < 1, 'Mars24 and the IAU model put the Sun in the same place within 1°', worst.toFixed(2) + '°');
+    let best = -99, tBest = 0;
+    for (let t = s0; t < s0 + SOL_MS; t += MIN) { const a = sunAltAz(t, ROVER).alt; if (a > best) { best = a; tBest = t; } }
+    near(ltst(tBest, ROVER.lon), 12, 0.1, 'the Sun is highest at noon local true solar time');
+    // Communication windows.
+    const T0 = Date.UTC(2026, 11, 12, 2, 30), S = buildSchedule(ROVER, T0 - SOL_MS, T0 + 2 * SOL_MS);
+    const mro = S.passes.filter((p) => p.orbiter.id === 'MRO');
+    ok(mro.length >= 2, 'MRO passes over the rover in three sols', mro.length);
+    ok(mro.every((p) => { const h = lmst(p.tMax, ROVER.lon); return Math.min(Math.abs(h - 3), Math.abs(h - 15)) < 1.5; }), 'MRO passes come near 03:00 or 15:00 LMST', mro.map((p) => fmtHours(lmst(p.tMax, ROVER.lon))).join(' '));
+    ok(S.passes.some((p) => p.orbiter.id === 'TGO'), 'TGO passes too');
+    ok(S.passes.every((p) => p.start < p.tMax && p.tMax < p.end && p.end - p.start > MIN && p.end - p.start < 20 * MIN && p.maxEl >= MIN_MAX_EL && p.mbit > 0), 'passes rise, peak and set, last 1 to 20 minutes and carry data');
+    ok(S.passes.every((p) => { const v = sub(orbiterPos(p.orbiter, p.start), siteVec(ROVER)); return Math.abs(topo(v, ROVER).alt - MASK) < 0.1; }), 'AOS is when the orbiter clears 10°');
+    ok(S.dte.length >= 2 && S.dte.every((w) => w.earthEl >= EARTH_MIN_EL && w.marsEl >= DSN_MIN_EL && w.end - w.start === DTE_LEN), 'an X-band window on each sol, with Earth and Mars high enough', S.dte.length);
+    ok(S.dte.every((w) => lmst(w.start) >= DTE_FROM - 1e-6 && lmst(w.start) <= DTE_UNTIL), 'X-band windows are in the rover\'s morning or midday');
+    ok(S.events.every((e, i, a) => !i || a[i - 1].t <= e.t), 'events are in time order');
+    const solLabels = S.events.filter((e) => e.kind === 'sol').map((e) => fmtSolTime(solAt(e.t), lmst(e.t)));
+    ok(solLabels.length > 0 && solLabels.every((l) => l.endsWith('M00:00:00')), 'each sol begins at 00:00:00 on its own clock', solLabels.join(' '));
+    ok(S.awake.every((s) => s.a < s.b) && S.windows.every((w) => S.awake.some((s) => s.a <= w.start && w.end <= s.b)), 'the rover is awake for every window');
+    ok(['sunrise', 'sunset', 'sol', 'aos', 'los', 'dte-open', 'wake', 'sleep'].every((k) => S.events.some((e) => e.kind === k)), 'every kind of event happens');
+    ok(relayRate(287) === 2048 && relayRate(700) === 512 && relayRate(5000) === 16, 'UHF rate falls with range', [287, 700, 5000].map(relayRate).join(', '));
+    // The sim clock.
+    const clk = makeClock(() => T0), nx = nextWindow(S, T0), skipped = skipToNext(clk, S);
+    ok(skipped && clk.now() === nx.start - SKIP_LEAD, 'skipping moves the clock to 30 s before the next window', skipped && fmtDOY(clk.now()));
+    ok(simStatus(clk).label === 'AHEAD +' + fmtDur((nx.start - SKIP_LEAD - T0) / 1000), 'after a skip the clock shows how far ahead it is', simStatus(clk).label);
+    ok(nextWindow(S, clk.now()) !== nx && nextWindow(S, clk.now()).start > nx.start, 'the next skip goes to the window after');
+    clk.offset = 0;
+    ok(simStatus(clk).label === 'REAL TIME', 'back to real time', simStatus(clk).label);
+    // Map geometry.
+    near(xToLon(lonToX(77.45088572)), 77.45088572, 1e-9, 'longitude to projected metres and back');
+    near(latToY(18.44462715), 1093299.695, 0.05, "the landing site's northing, as in NASA's waypoint file");
+    const tt = trekTileFor(ROVER.lon, ROVER.lat, 7);
+    ok(tt.col === 183 && tt.row === 50, 'Mars Trek tile of Jezero at level 7', tt.col + ',' + tt.row);
+    const lv = trekLevels();
+    near(lv[0].py, 325.6, 0.1, 'Mars Trek level 7 resolution, m per pixel');
+    ok(levelFor(lv, 400) === 0 && levelFor(lv, 900) === 1 && levelFor(lv, 1e9) === 7, 'the zoom picks the coarsest level that is still sharp enough');
+    const plane = new Float32Array(25).map((_, i) => 0.1 * (i % 5));
+    near(slopeDeg(plane, 5, 5, 5, 2, 2, 1, 1), 5.71, 0.01, 'slope of a plane rising 1 in 10, degrees');
+    ok(slopeDeg(new Float32Array([0, 0, 0, 0, -3.4e38, 0, 0, 0, 0]), 3, 3, 3, 1, 1, 1, 1) === 0 && slopeDeg(new Float32Array([0, -32767, 0, 0, 0, 0, 0, 0, 0]), 3, 3, 3, 1, 1, 1, 1, -32767) === null, 'no slope across missing data');
+    const padded = new Float32Array(25).map((_, i) => (i % 5 < 3 ? 0.1 * (i % 5) : 9));   // a 3 px wide image, padded
+    near(slopeDeg(padded, 5, 3, 5, 2, 2, 1, 1), 5.71, 0.01, 'slope at the edge of an image ignores the padding beyond it');
+    const tilted = new Float32Array(25).map((_, i) => 0.1 * (i % 5) + 0.05 * Math.floor(i / 5));
+    near(slopeDeg(tilted, 5, 5, 5, 0, 4, 1, 1), slopeDeg(tilted, 5, 5, 5, 2, 2, 1, 1), 1e-4, 'slope in the corner of a tile is the slope inside it');
+    ok(slopeDeg(new Float32Array([1, 2, 3]), 1, 1, 3, 0, 1, 1, 1) === null, 'no slope across a strip one pixel wide');
+    const wps = parseWaypoints({ features: [{ properties: { sol: 13, RMC: '3_0', lon: 77.45088572, lat: 18.44462715, elev_geoid: -2569.91, yaw: 130.88, dist_total_m: 0 } }, { properties: { sol: 'x' } }, null] });
+    ok(wps.length === 1 && wps[0].rmc === '3_0' && Math.abs(wps[0].X - ROVER.X) < 1e-6, 'NASA waypoints parse, skipping broken ones', wps.length);
+    ok(parseWaypoints({ features: [{ properties: { lon: null, lat: null } }] }).length === 0, 'a waypoint with no position is skipped, not put at 0°, 0°');
+    const paths = parseTraverse({ features: [{ geometry: { type: 'LineString', coordinates: [[77.45, 18.44, -2569], [null, null], [77.46, 18.45, -2570]] } }, { geometry: { type: 'Point', coordinates: [0, 0] } }] });
+    ok(paths.length === 1 && paths[0].length === 4, 'NASA traverse lines parse, skipping points with no position', paths.length && paths[0].length);
+    // The COG reader, against files built here, as classic TIFF and BigTIFF.
+    for (const big of [false, true]) {
+      await cogRoundTrip({ big, name: '16-bit image, predictor 2, Deflate', bits: 16, fmt: 1, predictor: 2, compression: 8 }, ok);
+      await cogRoundTrip({ big, name: 'float elevations, predictor 3, Deflate', bits: 32, fmt: 3, predictor: 3, compression: 8 }, ok);
+    }
+    await cogRoundTrip({ big: true, name: 'float elevations, predictor 2, Deflate', bits: 32, fmt: 3, predictor: 2, compression: 8 }, ok);
+    await cogRoundTrip({ big: false, name: 'uncompressed 16-bit image', bits: 16, fmt: 1, predictor: 1, compression: 1 }, ok);
+    const st = makeStretch([[new Uint16Array([0, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]), 12, 12, 1]], 0);
+    ok(st.lo >= 10 && st.hi <= 100 && st.lo < st.hi, 'the contrast stretch ignores no-data pixels', JSON.stringify(st));
+    const pad4 = new Float32Array(16);
+    pad4.set([0.4, 0.5], 0); pad4.set([0.6, 0.7], 4);   // a 2 x 2 image in a 4 x 4 tile padded with zeros
+    const st2 = makeStretch([[pad4, 4, 2, 2]], -32767);
+    ok(st2.lo >= 0.4 && st2.hi <= 0.7, 'the contrast stretch ignores the padding of edge tiles', JSON.stringify(st2));
+  } catch (e) { fails.push('exception during self-test: ' + (e && e.stack ? e.stack : e)); }
+  return { total: n, failures: fails };
+}
+// Test contract shared with tools/: set window.portaTestResult before load, then show the result on the page.
+function runTestsIfRequested() {
+  if (location.hash !== '#test') return;
+  window.portaTestResult = selfTest().then((r) => {
+    let el = $('test-report');
+    if (!el) { el = document.createElement('div'); el.id = 'test-report'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.className = r.failures.length ? 'fail' : 'pass';
+    el.textContent = r.failures.length
+      ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map((f) => '✗ ' + f).join('\n')
+      : 'Self-test: all ' + r.total + ' checks passed';
+    if (r.failures.length) console.error('[mars-rover-ops] self-test: ' + r.failures.length + ' of ' + r.total + ' checks failed');
+    return r;
+  });
+}
+
+/* ===================== BOOT ===================== */
+runTestsIfRequested();
+window.addEventListener('hashchange', runTestsIfRequested);
+loadState();
+setupUI();
+setupMap();
+showTab();
+tick();
+setInterval(tick, 250);
+setInterval(saveState, 10000);
+loadTraverse();
+</script>
+</body>
+</html>
