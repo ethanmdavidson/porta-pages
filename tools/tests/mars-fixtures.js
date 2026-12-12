@@ -1,5 +1,5 @@
-// Stand-ins for the map data mars-rover-ops.html streams, so it loads without the network: small
-// Cloud-Optimized GeoTIFFs in the formats of the USGS archive, a Mars Trek tile and a short NASA traverse.
+// Stand-ins for the data mars-rover-ops.html streams, so it loads without the network: small Cloud-Optimized
+// GeoTIFFs in the formats of the USGS archive, a Mars Trek tile, a short NASA traverse, and NASA's live feeds.
 const zlib = require('node:zlib');
 
 const CORS = { 'access-control-allow-origin': '*' };
@@ -144,10 +144,32 @@ const MMGIS = {
   },
 };
 
+// NASA's live feeds: a Navcam frame sent as the whole frame cut down 4x and one tile at full resolution, a
+// weather report, and DSN Now with an antenna on MRO. The image files come without CORS headers, as NASA's do.
+const RAW = 'https://mars.nasa.gov/mars2020-raw-images/pub/ods/surface/sol/00013/ids/edr/browse/ncam/';
+function rawImage(part, rect, scale) {
+  const id = 'NLF_0013_0667974500_123ECM_N0030000NCAM00500_' + part, file = RAW + id + '01';
+  return {
+    imageid: id, sol: 13, site: 3, drive: '0', camera: { instrument: 'NAVCAM_LEFT' }, sample_type: 'Full', credit: 'NASA/JPL-Caltech',
+    date_taken_utc: '2021-03-04T20:00:00.000', date_taken_mars: 'Sol-00013M14:00:00.000', date_received: '2021-03-04T23:00:00Z',
+    extended: { sclk: '667974500.123', mastAz: '90', mastEl: '-30', scaleFactor: String(scale), subframeRect: rect },
+    image_files: { small: file + '_320.jpg', medium: file + '_800.jpg', large: file + '_1200.jpg', full_res: file + '.png' },
+    link: 'https://mars.nasa.gov/mars2020/multimedia/raw-images/' + id,
+  };
+}
+const RSS = {
+  raw_images: { images: [rawImage('01_295J', '(1,1,5120,3840)', 4), rawImage('02_090J', '(2417,1609,1296,976)', 1)], per_page: 100, total_results: 2, page: 0 },
+  weather: { sols: [{ terrestrial_date: '2024-04-27', sol: '1133', ls: '244.106', season: 'late autumn', min_temp: -79.3, max_temp: -24.7, pressure: 778.9 }] },
+};
+const DSN_XML = '<dsn><station name="gdscc" friendlyName="Goldstone" timeUTC="1797087460000" timeZoneOffset="-28800000.0"/>'
+  + '<dish name="DSS23" azimuthAngle="237" elevationAngle="54" windSpeed="11" isMSPA="false" isArray="false" isDDOR="false" activity="Spacecraft Telemetry, Tracking, and Command">'
+  + '<downSignal active="true" signalType="data" dataRate="3000000" frequency="0" band="X" power="-120" spacecraft="MRO" spacecraftID="-74"/>'
+  + '<target name="MRO" id="74" uplegRange="161000000" downlegRange="161000000" rtlt="1070"/></dish><timestamp>1797087460000</timestamp></dsn>';
+
 // The response to fulfill a request with, or null if it isn't one of the app's.
 function marsFixture(request) {
   const url = new URL(request.url()), name = url.pathname.split('/').pop();
-  const known = url.host === 'astrogeo-ard.s3.us-west-2.amazonaws.com' || url.host === 'trek.nasa.gov' || url.host === 'mars.nasa.gov';
+  const known = ['astrogeo-ard.s3.us-west-2.amazonaws.com', 'trek.nasa.gov', 'mars.nasa.gov', 'eyes.nasa.gov'].includes(url.host);
   if (!known) return null;
   if (request.method() === 'OPTIONS') {
     const asked = request.headers()['access-control-request-headers'];
@@ -158,6 +180,12 @@ function marsFixture(request) {
     return kind ? ranged(cog(kind), request.headers().range) : null;
   }
   if (url.host === 'trek.nasa.gov') return name.endsWith('.jpg') ? { body: TILE_PNG, contentType: 'image/png', headers: CORS } : null;
+  if (url.host === 'eyes.nasa.gov') return url.pathname === '/dsn/data/dsn.xml' ? { body: DSN_XML, contentType: 'text/xml', headers: CORS } : null;
+  if (url.pathname === '/rss/api/') {
+    const feed = url.searchParams.get('feed');
+    return Object.hasOwn(RSS, feed) ? { json: RSS[feed], headers: CORS } : null;
+  }
+  if (url.pathname.startsWith('/mars2020-raw-images/')) return name.endsWith('.jpg') ? { body: TILE_PNG, contentType: 'image/png' } : null;
   return MMGIS[name] ? { json: MMGIS[name], headers: CORS } : null;
 }
 

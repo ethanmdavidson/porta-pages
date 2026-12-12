@@ -4,7 +4,9 @@
 
   An unofficial mission control for NASA's Perseverance rover in Jezero
   crater, built from real data: the mission clock, the communication
-  windows, the map, driving the rover, and the pictures it sends back.
+  windows, the map, driving the rover, and the pictures it sends back,
+  with the real rover's latest pictures and the Deep Space Network, live,
+  beside them.
 
   The clock runs in real time. The bar at the top shows Earth time (UTC, as
   year and day of year), the sol and the mission's local solar time (LMST,
@@ -61,10 +63,24 @@
   see it from where it sits on the rover, through its fisheye lens, in the
   sunlight of the moment it was taken.
 
+  Beside the sandbox, the page shows the real mission live, for looking at
+  only. Under "Images", "Perseverance" switches to the real rover's latest
+  raw images from its left Navcam and Hazcams, newest first, as NASA
+  publishes them. The rover often sends a picture in pieces, the whole
+  frame cut down and tiles of it, and the page puts each one back
+  together. The rover panel says where the real rover is, when its latest
+  pictures were taken and reached Earth, and what NASA's feed of weather
+  reports from its MEDA station last said: that feed hasn't been updated
+  since April 2024, and the page says so. Below the communication windows,
+  DSN Now shows which Deep Space Network antennas are talking to
+  spacecraft at Mars right now. These run on real time, whatever the sim
+  clock says.
+
   What is real and what is modeled: the clocks, the light time and the
   positions of the Sun and Earth come from published algorithms (Mars24,
   JPL's approximate planetary orbits, the IAU rotation model of Mars) and
-  reproduce NASA's sol numbering. The orbiters fly orbits of the right
+  reproduce NASA's sol numbering and, to a second or so, the local times
+  NASA stamps on the rover's raw images. The orbiters fly orbits of the right
   height, inclination and local time, but not their real ephemerides, so
   pass times are typical rather than the actual ones. Data rates, relay
   latency, the rover's wake schedule and the choice of DSN antenna are
@@ -78,17 +94,19 @@
   simplified one, without its arm. Their colors imitate the raw images,
   which aren't white-balanced.
 
-  Needs a network connection for the map, the traverse, planning drives and
-  drawing the pictures. The clock and the windows work offline. The page
-  only downloads public data and sends nothing. The clock offset, map view,
-  layer choices, drive plan, sent drives and the sol you took over are kept
-  in this browser (localStorage).
+  Needs a network connection for the map, the traverse, planning drives,
+  drawing the pictures and the live data. The clock and the windows work
+  offline. The page only downloads public data and sends nothing. The
+  clock offset, map view, layer choices, drive plan, sent drives, the sol
+  you took over and whose pictures you were looking at are kept in this
+  browser (localStorage).
 
   Data: USGS Astrogeology Analysis Ready Data (CC0) of HiRISE (NASA/JPL/
   University of Arizona) and CTX (NASA/JPL/MSSS) images and elevation
   models; the Viking MDIM 2.1 color mosaic (NASA/USGS) through NASA's Mars
-  Trek; the Mars 2020 traverse and waypoints (NASA/JPL-Caltech). This page
-  is not affiliated with NASA, JPL, ESA or the USGS.
+  Trek; the Mars 2020 traverse, waypoints, raw images and MEDA weather
+  reports (NASA/JPL-Caltech); DSN Now (NASA/JPL). This page is not
+  affiliated with NASA, JPL, ESA or the USGS.
 
   Open this file with #test at the end of the URL to run the built-in
   self-test and show the results on the page.
@@ -96,10 +114,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://astrogeo-ard.s3.us-west-2.amazonaws.com https://trek.nasa.gov https://mars.nasa.gov; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://astrogeo-ard.s3.us-west-2.amazonaws.com https://trek.nasa.gov https://mars.nasa.gov https://eyes.nasa.gov; img-src https://mars.nasa.gov; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mars Rover Ops</title>
-<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, maps streamed from real orbital data of Jezero crater, and drives planned over the real terrain, and the rover's camera views drawn from it.">
+<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, maps streamed from real orbital data of Jezero crater, drives planned over the real terrain with the camera views drawn from it, and the real rover's latest raw images and the Deep Space Network, live.">
 <style>
   :root {
     color-scheme: dark;
@@ -163,10 +181,18 @@
     body[data-center="images"] #cam-panel { display: flex; }
     body[data-center="images"] #map-panel { display: none; }
   }
-  .cam-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cam-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   .cam-top h2 { margin: 0; }
+  .cam-tools { display: flex; align-items: center; gap: 6px; }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; }
+  .seg button + button { margin-left: -1px; }
+  .seg button:first-child { border-radius: 4px 0 0 4px; }
+  .seg button:last-child { border-radius: 0 4px 4px 0; }
+  .seg button[aria-pressed="true"] { position: relative; }
   .cam-view { position: relative; flex: 1 1 auto; min-height: 180px; background: #000; border: 1px solid var(--rule); }
-  #cam-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  #cam-canvas, #cam-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  #cam-canvas[hidden], #cam-photo[hidden] { display: none; }
   .cam-over { position: absolute; left: 8px; bottom: 8px; margin: 0; padding: 2px 8px; border-radius: 3px; background: rgba(6, 9, 13, .8); font: 11px/1.4 var(--mono); color: var(--amber); max-width: calc(100% - 16px); }
   .cam-over:empty { display: none; }
   #cam-meta { flex: none; }
@@ -176,7 +202,7 @@
   .strip .set:first-child { border-left: 0; padding-left: 0; }
   .strip .set span { color: var(--ink-3); font-size: 10px; }
   .strip button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px; font: 10px/1.2 var(--mono); color: var(--ink-2); }
-  .strip canvas { display: block; width: 80px; height: 60px; background: #111; }
+  .strip canvas { display: block; width: 80px; height: 60px; object-fit: contain; background: #111; }
   #cam-panel .note { flex: none; margin: 0; }
   #timeline { display: block; width: 100%; height: 100%; }
   #tabs { display: none; }
@@ -193,6 +219,8 @@
   .real { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
   .real p { margin: 0 0 6px; color: var(--ink-2); font-size: 12px; }
   .real .mono { color: var(--ink); }
+  .real button { display: block; margin: 0 0 10px; }
+  a { color: var(--cyan); }
 
   .sub-h { color: var(--ink-3); font-size: 11px; margin: -4px 0 8px; }
   #windows, #log { list-style: none; margin: 0; padding: 0; }
@@ -211,6 +239,15 @@
   .bar { height: 3px; background: #1b2b36; border-radius: 2px; margin-top: 5px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--green); }
   .note { color: var(--ink-3); font-size: 11px; margin: 8px 0 0; }
+  .dsn { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+  .dsn h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .dsn h3 span { font: 400 10px var(--mono); letter-spacing: 0; text-transform: none; color: var(--ink-3); }
+  #dsn { list-style: none; margin: 0; padding: 0; }
+  #dsn li { margin-bottom: 4px; padding: 1px 0 1px 7px; border-left: 2px solid var(--cyan); font-size: 12px; }
+  #dsn li.m20 { border-left-color: var(--green); }
+  #dsn li.none { border-left-color: var(--rule); color: var(--ink-2); }
+  #dsn .sig { display: block; font: 11px/1.4 var(--mono); color: var(--ink-2); }
+  .dsn .note { margin-top: 4px; }
   #log li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; padding: 3px 0; border-bottom: 1px solid #141d26; font-size: 12px; }
   #log .t { font-family: var(--mono); font-size: 11px; color: var(--ink-3); white-space: nowrap; }
   #log .t span { display: block; color: var(--ink-2); }
@@ -340,6 +377,9 @@
       <h3>The real Perseverance</h3>
       <p id="real-text">Loading NASA's published traverse…</p>
       <button type="button" id="go-real2" hidden>Show on the map</button>
+      <p id="real-img">Loading NASA's latest raw images…</p>
+      <button type="button" id="go-photos" hidden>See the pictures</button>
+      <p id="real-wx">Loading the latest weather report…</p>
     </div>
   </section>
   <section id="map-panel" class="panel" aria-label="Map">
@@ -373,11 +413,11 @@
     <div class="attrib">HiRISE: NASA/JPL/UArizona · CTX: NASA/JPL/MSSS · processing: USGS Astrogeology (CC0) · Viking MDIM 2.1: NASA/USGS via Mars Trek · traverse: NASA/JPL-Caltech</div>
   </section>
   <section id="cam-panel" class="panel" aria-labelledby="cam-h">
-    <div class="cam-top"><h2 id="cam-h">Images <span id="cam-chip" class="chip asleep">—</span></h2><button type="button" id="cam-map">Map</button></div>
-    <div class="cam-view"><canvas id="cam-canvas" width="1280" height="960" role="img" aria-label="No image selected"></canvas><p class="cam-over" id="cam-over" role="status"></p></div>
+    <div class="cam-top"><h2 id="cam-h">Images <span id="cam-chip" class="chip asleep">—</span></h2><div class="cam-tools"><div class="seg" role="group" aria-label="Whose pictures"><button type="button" id="src-sim" aria-pressed="true">Sandbox</button><button type="button" id="src-real" aria-pressed="false">Perseverance</button></div><button type="button" id="cam-map">Map</button></div></div>
+    <div class="cam-view"><canvas id="cam-canvas" width="1280" height="960" role="img" aria-label="No image selected"></canvas><canvas id="cam-photo" width="1280" height="960" role="img" aria-label="No image selected" hidden></canvas><p class="cam-over" id="cam-over" role="status"></p></div>
     <dl class="kv" id="cam-meta"></dl>
     <ol class="strip" id="cam-strip" aria-label="Pictures on Earth, the latest drive's first"></ol>
-    <p class="note">Drawn here from the real elevation models and orbital images, the modeled rocks and a simplified rover, through each camera's real position, pointing and lens. Pictures of the real Perseverance's own come later.</p>
+    <p class="note" id="cam-note"></p>
   </section>
   <section id="plan-panel" class="panel" aria-labelledby="plan-h">
     <h2 id="plan-h">Drive plan <span id="pl-chip" class="chip asleep">—</span></h2>
@@ -400,6 +440,11 @@
     <p class="sub-h">At the rover (spacecraft event time, UTC), next two sols.</p>
     <ol id="windows"></ol>
     <p class="note">Pass times come from modeled orbits (real height, inclination and local time, not the real ephemerides), so they are typical rather than the actual ones. Data volumes assume an adaptive UHF link of up to 2 Mbit/s.</p>
+    <div class="dsn">
+      <h3>DSN Now <span id="dsn-asof"></span></h3>
+      <ul id="dsn"><li class="none">Loading…</li></ul>
+      <p class="note" id="dsn-note"></p>
+    </div>
   </section>
   <section id="log-panel" class="panel" aria-labelledby="log-h">
     <h2 id="log-h">Event log</h2>
@@ -473,9 +518,11 @@ const msdToMs = (m) => ((m - 44796.0 + 0.0009626) * SOL_DAYS + 2451549.5 - TT_UT
 const mtc = (ms) => mod(24 * msd(ms), 24);                                       // Coordinated Mars Time, hours
 // Perseverance counts sols from landing, with each sol starting at local midnight at the landing site.
 // SOL_BASE reproduces the sol of the rover's published clock stamps (see the self-test). Mission time is
-// LMST at that same longitude wherever the rover is, so every time label uses it; only the Sun's and Earth's
-// positions in the sky use the rover's own longitude.
-const SOL_LON = 77.4509, SOL_BASE = 52304;
+// LMST at one fixed longitude wherever the rover is, so every time label uses it; only the Sun's and Earth's
+// positions in the sky use the rover's own longitude. SOL_LON is fitted to the local times NASA stamps on the
+// rover's raw images, which run about 6.6 s behind Mars24's LMST at the landing site itself (77.4509°E): this
+// matches them to a second or so from sol 100 to sol 2064.
+const SOL_LON = 77.4234, SOL_BASE = 52304;
 const lmst = (ms, lonE = SOL_LON) => mod(mtc(ms) + lonE / 15, 24);               // local mean solar time, hours
 const solAt = (ms) => Math.floor(msd(ms) + SOL_LON / 360) - SOL_BASE;
 const lmstToMs = (sol, h, lonE = SOL_LON) => msdToMs(sol + SOL_BASE + h / 24 - lonE / 360);
@@ -1122,6 +1169,7 @@ function loadState() {
     if (s.layers) for (const k in layerOn) if (typeof s.layers[k] === 'boolean') layerOn[k] = s.layers[k];
     if (['map', 'images', 'plan', 'comms', 'rover', 'log'].includes(s.tab)) tab = s.tab;
     if (['map', 'images'].includes(s.center)) center = s.center;
+    if (['sim', 'real'].includes(s.source)) cam.source = s.source;
     if (Number.isInteger(s.startSol)) startSol = s.startSol;
     if (s.plan) restorePlan(s.plan);
     if (Array.isArray(s.loads)) loads = s.loads.filter(validLoad);
@@ -1129,7 +1177,7 @@ function loadState() {
 }
 function saveState() {
   if (!PERSIST) return;
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab, center, startSol, plan, loads })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab, center, source: cam.source, startSol, plan, loads })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
 }
 function ensureSchedule(now) {
   if (sched && now > sched.t0 + 0.25 * SOL_MS && now < sched.t1 - 1.25 * SOL_MS) return;
@@ -2820,7 +2868,7 @@ function showTab() {
   document.body.dataset.tab = tab; document.body.dataset.center = center;
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   cam.shown = camShown();
-  if (cam.shown && !was) cam.key = '';   // draw the images afresh on the next tick
+  if (cam.shown && !was) { cam.key = ''; live.raw.key = ''; }   // draw the images afresh on the next tick
   requestRender(); lastTimeline = -Infinity;
 }
 let lastTimeline = -Infinity, earth = { pose: HOME, ert: -Infinity, heard: [] }, earthKey = '';
@@ -2836,6 +2884,7 @@ function tick() {
   updatePlan(now);
   updateComms(now);
   updateLog(now);
+  updateLive();
   updateImages(now);
   if (performance.now() - lastTimeline > 5000 && drawTimeline(now)) lastTimeline = performance.now();
 }
@@ -2860,12 +2909,220 @@ function setupUI() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
 }
 
+/* ===================== LIVE MISSION DATA ===================== */
+// For looking at only, beside the sandbox: the real rover's latest raw images, the latest report from its MEDA
+// weather station, and what the Deep Space Network is doing now, all in real time whatever the sim clock says.
+// NASA serves the feeds with CORS headers, so the page can read them. The image files have none, so the page
+// can show them but never reads their pixels.
+const RSS = 'https://mars.nasa.gov/rss/api/?category=mars2020&feedtype=json&';
+const RAW_NUM = 100;   // products, which come to 15 to 25 frames
+const RAW_URL = RSS + 'feed=raw_images&num=' + RAW_NUM + '&page=0&order=sol%20desc&search=%7CNAVCAM_LEFT%7CFRONT_HAZCAM_LEFT_A%7CREAR_HAZCAM_LEFT&extended=sample_type::full,';
+const WX_URL = RSS + 'feed=weather';
+const DSN_URL = 'https://eyes.nasa.gov/dsn/data/dsn.xml?r=';   // DSN Now's own page gets past the cache the same way
+const RAW_CAMS = new Map([['NAVCAM_LEFT', 'NCAM'], ['FRONT_HAZCAM_LEFT_A', 'FHAZ'], ['REAR_HAZCAM_LEFT', 'RHAZ']]);
+const NASA_URL = /^https:\/\/mars\.nasa\.gov\/[^\s"'<>\\]+$/;   // the only links and images taken from the feed
+const SOL_STAMP = /^Sol-(\d{5})M(\d\d):(\d\d):(\d\d(?:\.\d+)?)$/;   // NASA's stamp of local mean solar time
+const SENSOR_W = 5120, SENSOR_H = 3840;   // the Navcams' and Hazcams' detectors
+const live = {
+  raw: { frames: null, err: '', busy: false, next: 0, key: '', sel: null, auto: true, job: 0, thumbs: new Map(), pumping: false, retry: 0, failed: false },
+  dsn: { data: null, err: '', busy: false, next: 0 },
+  wx: { data: undefined, err: '' },
+};
+// UTC from NASA's feeds, which write it with and without the Z.
+function utcMs(s) {
+  const m = typeof s === 'string' ? /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d+)?Z?$/.exec(s) : null;
+  return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + (m[7] ? Math.round(Number(m[7]) * 1000) : 0) : NaN;
+}
+// Groups NASA's raw image products into frames, one for each exposure. The rover sends an exposure as one product
+// or several: the whole frame cut down 2x or 4x, or tiles of it at any scale, each with its place on the sensor.
+// Some come down twice, processed two ways under two names; one of each will do. Products that aren't from the
+// left Navcam or Hazcams, or that link anywhere but NASA's site, are left out. Newest first. A full page may stop
+// partway through its oldest frame, so that one is dropped.
+function parseRawImages(j, num = RAW_NUM) {
+  const list = j && Array.isArray(j.images) ? j.images : [], frames = new Map();
+  let last = null;
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const m = /^(\w+)_\d\d_\w{4}$/.exec(e.imageid), x = e.extended || {}, f = e.image_files || {}, cam = RAW_CAMS.get(e.camera && e.camera.instrument);
+    const r = /^\((\d+),(\d+),(\d+),(\d+)\)$/.exec(x.subframeRect), t = utcMs(e.date_taken_utc), got = utcMs(e.date_received);
+    if (!m || !cam || !r || r[1] < 1 || r[2] < 1 || !(r[3] > 0) || !(r[4] > 0) || !Number.isFinite(t) || !Number.isFinite(got)) continue;
+    if (![f.small, f.medium, f.large, e.link].every((u) => typeof u === 'string' && NASA_URL.test(u))) continue;
+    const key = cam + ':' + t, part = { id: e.imageid, base: m[1], scale: Number(x.scaleFactor) >= 1 ? Number(x.scaleFactor) : 1, x: r[1] - 1, y: r[2] - 1, w: +r[3], h: +r[4], small: f.small, medium: f.medium, large: f.large, got, link: e.link };
+    let fr = frames.get(key);
+    if (!fr) {
+      fr = { key, cam, sol: Number(e.sol), site: Number(e.site), drive: Number(e.drive), t, stamp: SOL_STAMP.test(e.date_taken_mars) ? e.date_taken_mars : '',
+        sclk: Number(x.sclk), az: Number(x.mastAz), el: Number(x.mastEl), parts: [] };
+      frames.set(key, fr);
+    }
+    if (!fr.parts.some((p) => p.scale === part.scale && p.x === part.x && p.y === part.y && p.w === part.w && p.h === part.h)) fr.parts.push(part);
+    last = fr;
+  }
+  if (list.length >= num && last) frames.delete(last.key);
+  const out = [...frames.values()].filter((fr) => [fr.sol, fr.site, fr.drive].every(Number.isInteger));
+  for (const fr of out) {
+    const P = fr.parts.sort((a, b) => b.scale - a.scale || (a.id < b.id ? -1 : 1)), x0 = Math.min(...P.map((p) => p.x)), y0 = Math.min(...P.map((p) => p.y));   // coarse to fine
+    fr.box = { x: x0, y: y0, w: Math.max(...P.map((p) => p.x + p.w)) - x0, h: Math.max(...P.map((p) => p.y + p.h)) - y0 };
+    fr.got = Math.min(...P.map((p) => p.got));
+    fr.gotLast = Math.max(...P.map((p) => p.got));
+    fr.id = P[0].base;
+    fr.link = P[0].link;
+  }
+  return out.sort((a, b) => b.t - a.t || (a.key < b.key ? -1 : 1));
+}
+// Where each product of a frame goes on a canvas at most maxW x maxH, and which of NASA's renditions of it to load.
+// They are at most 320, 800 and 1200 pixels wide, and the smallest that is nearly as wide as the product is drawn
+// will do. A thumbnail needs only the coarsest product that covers the whole frame, if one does.
+const RENDITIONS = [['small', 320], ['medium', 800], ['large', 1200]];
+function frameLayout(fr, maxW, maxH, thumb) {
+  const b = fr.box, k = Math.max(b.w / maxW, b.h / maxH), cover = thumb && fr.parts.find((p) => p.x === b.x && p.y === b.y && p.w === b.w && p.h === b.h);
+  return {
+    w: Math.max(1, Math.round(b.w / k)), h: Math.max(1, Math.round(b.h / k)),
+    parts: (cover ? [cover] : fr.parts).map((p) => {
+      const w = p.w / k, r = RENDITIONS.find(([, px]) => w <= px * 1.1) || RENDITIONS[2];
+      return { url: p[r[0]], x: (p.x - b.x) / k, y: (p.y - b.y) / k, w, h: p.h / k };
+    }),
+  };
+}
+// The latest sol in NASA's MEDA weather feed with temperatures; the feed puts "--" where there are none.
+function parseWeather(j) {
+  const num = (v) => (typeof v === 'number' ? (Number.isFinite(v) ? v : NaN) : typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN);
+  let best = null;
+  for (const s of j && Array.isArray(j.sols) ? j.sols : []) {
+    if (!s || typeof s !== 'object') continue;
+    const r = { sol: num(s.sol), date: /^\d{4}-\d\d-\d\d$/.test(s.terrestrial_date) ? s.terrestrial_date : '', min: num(s.min_temp), max: num(s.max_temp), p: num(s.pressure) };
+    if (Number.isInteger(r.sol) && r.date && Number.isFinite(r.min) && Number.isFinite(r.max) && (!best || r.sol > best.sol)) best = r;
+  }
+  return best;
+}
+// DSN Now's XML: each complex (<station>) followed by its antennas (<dish>), each with the signals it is sending
+// and receiving (<upSignal>, <downSignal>) and the spacecraft it is pointed at (<target>). Null if it isn't that.
+function parseDSN(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml'), root = doc.documentElement;
+  if (!root || root.nodeName !== 'dsn' || doc.getElementsByTagName('parsererror').length) return null;
+  const num = (el, a) => { const v = el.getAttribute(a); return v === null || v.trim() === '' ? NaN : Number(v); }, caps = (el, a) => (el.getAttribute(a) || '').toUpperCase();
+  const out = { t: NaN, dishes: [] };
+  let station = '';
+  for (const el of root.children) {
+    if (el.nodeName === 'station') station = el.getAttribute('friendlyName') || '';
+    else if (el.nodeName === 'timestamp') out.t = Number(el.textContent);
+    else if (el.nodeName === 'dish') {
+      const d = { name: caps(el, 'name'), station, signals: [], targets: [] };
+      for (const c of el.children) {
+        if (c.nodeName === 'upSignal' || c.nodeName === 'downSignal') d.signals.push({ up: c.nodeName === 'upSignal', active: c.getAttribute('active') === 'true', rate: num(c, 'dataRate'), band: c.getAttribute('band') || '', craft: caps(c, 'spacecraft') });
+        else if (c.nodeName === 'target') d.targets.push({ craft: caps(c, 'name'), rtlt: num(c, 'rtlt') });
+      }
+      out.dishes.push(d);
+    }
+  }
+  return out;
+}
+// The antennas pointed at spacecraft at Mars, with each one's live signals, and the other spacecraft being heard.
+// ESCAPADE's two orbiters (ESCB and ESCG) belong in the list once they get there.
+const MARS_CRAFT = new Map([['M20', 'Perseverance'], ['MSL', 'Curiosity'], ['MRO', 'MRO'], ['MROS', 'MRO'], ['TGO', 'TGO'], ['MVN', 'MAVEN'], ['M01O', 'Odyssey'], ['M01S', 'Odyssey'], ['MEX', 'Mars Express'], ['EMM', 'Hope']]);
+const DSN_70M = new Set(['DSS14', 'DSS43', 'DSS63']);
+function marsContacts(d) {
+  const mars = [], other = new Set();
+  for (const dish of d.dishes) {
+    for (const tg of dish.targets) {
+      const sig = dish.signals.filter((s) => s.active && s.craft === tg.craft);
+      if (MARS_CRAFT.has(tg.craft)) mars.push({ dish, craft: tg.craft, name: MARS_CRAFT.get(tg.craft), sig, rtlt: tg.rtlt });
+      else if (sig.length) other.add(tg.craft);
+    }
+  }
+  return { mars, other: [...other].sort() };
+}
+const fmtRate = (bps) => (bps >= 1e6 ? (bps / 1e6).toFixed(1) + ' Mb/s' : bps >= 1e3 ? (bps / 1e3).toFixed(1) + ' kb/s' : Math.round(bps) + ' b/s');
+function renderDSN() {
+  const D = live.dsn, d = D.data;
+  let html = '', note = '';
+  if (d) {
+    const { mars, other } = marsContacts(d), c = mars.find((x) => x.rtlt > 0);
+    for (const m of mars) {
+      const sig = m.sig.map((s) => (s.up ? '↑ ' : '↓ ') + s.band + (s.rate > 0 ? ' ' + fmtRate(s.rate) : '')).join(', ') || 'no signal yet';
+      html += '<li' + (m.craft === 'M20' ? ' class="m20"' : '') + '><b>' + esc(m.name) + '</b> · ' + esc(m.dish.name.replace(/^DSS(\d+)$/, 'DSS-$1')) + ' ' + esc(m.dish.station) + ' ' + (DSN_70M.has(m.dish.name) ? 70 : 34) + ' m'
+        + '<span class="sig">' + esc(sig) + (m.rtlt > 0 ? ' · RTLT ' + fmtDur(m.rtlt) : '') + '</span></li>';
+    }
+    if (!mars.length) html = '<li class="none">No antenna is talking to a spacecraft at Mars right now.</li>';
+    if (other.length) html += '<li class="none">Also on the air: ' + esc(other.join(', ')) + '</li>';
+    if (c && Number.isFinite(d.t)) note = ' It gives the round-trip light time to ' + c.name + ' as ' + Math.round(c.rtlt) + ' s, to three figures; this page works out ' + Math.round(2 * earthMars(d.t).owlt) + ' s.';
+  } else html = '<li class="none">' + esc(D.err ? "Couldn't reach DSN Now (" + D.err + ').' : 'Loading…') + '</li>';
+  if (shown.get('dsn') !== html) { shown.set('dsn', html); $('dsn').innerHTML = html; }
+  setText('dsn-note', "The real network, live from NASA's DSN Now, whatever the sim clock says: for looking at only." + note);
+  dsnAge();
+}
+function dsnAge() {
+  const D = live.dsn, t = Date.now();
+  if (D.data && Number.isFinite(D.data.t)) setText('dsn-asof', 'as of ' + fmtUTC(D.data.t) + ' UTC' + (t - D.data.t > 2 * MIN ? ', ' + fmtDur((t - D.data.t) / 1000) + ' ago' : '') + (D.err ? ", can't update" : ''));
+}
+// The rover panel's lines about the real rover's pictures and weather.
+function renderRealLine() {
+  const R = live.raw, fr = R.frames && R.frames[0];
+  $('go-photos').hidden = !fr;
+  if (!fr) { $('real-img').textContent = R.frames ? "NASA's raw image feed has no Navcam or Hazcam pictures right now." : R.err ? "Couldn't load NASA's raw images (" + R.err + ').' : "Loading NASA's latest raw images…"; return; }
+  $('real-img').innerHTML = 'Its latest raw images are from <b>sol ' + fr.sol + '</b>, at site/drive ' + fr.site + '_' + fr.drive + '. The newest, from the ' + esc(CAMS[fr.cam].name) + ', was taken at '
+    + esc(photoTime(fr)) + ' LMST and reached Earth ' + fmtDur((fr.got - fr.t) / 1000) + ' later.';
+}
+function renderWeather() {
+  const w = live.wx, r = w.data;
+  if (!r) { $('real-wx').textContent = w.err ? "Couldn't load the MEDA weather reports (" + w.err + ').' : "NASA's MEDA weather feed has no readings."; return; }
+  const day = Date.UTC(+r.date.slice(0, 4), r.date.slice(5, 7) - 1, +r.date.slice(8, 10)), when = new Date(day).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+  const vals = Math.round(r.min) + ' to ' + Math.round(r.max) + ' °C' + (Number.isFinite(r.p) ? ' and ' + Math.round(r.p) + ' Pa' : '');
+  $('real-wx').textContent = Date.now() - day > 30 * DAY ? "Weather (MEDA): NASA's feed hasn't been updated since sol " + r.sol + ' (' + when + '), when it read ' + vals + '.'
+    : 'Weather (MEDA) on sol ' + r.sol + ' (' + when + '): ' + vals + '.';
+}
+async function getLive(url, text) {
+  const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return text ? r.text() : r.json();
+}
+const errText = (e) => (e && e.message ? e.message : String(e));
+async function loadRaw() {
+  const R = live.raw;
+  R.busy = true;
+  try {
+    R.frames = parseRawImages(await getLive(RAW_URL));
+    R.err = ''; R.next = Date.now() + 10 * MIN;
+  } catch (e) {
+    if (R.err !== errText(e)) warn("NASA's raw images", e);
+    R.err = errText(e); R.next = Date.now() + 2 * MIN;
+  }
+  R.busy = false;
+  renderRealLine();
+}
+async function loadDSN() {
+  const D = live.dsn;
+  D.busy = true;
+  try {
+    const d = parseDSN(await getLive(DSN_URL + Math.floor(Date.now() / 5000), true));
+    if (!d) throw new Error("that isn't DSN Now's data");
+    D.data = d; D.err = '';
+  } catch (e) {
+    if (D.err !== errText(e)) warn('DSN Now', e);
+    D.err = errText(e);
+  }
+  D.busy = false; D.next = Date.now() + 30000;
+  renderDSN();
+}
+async function loadWeather() {
+  try { live.wx.data = parseWeather(await getLive(WX_URL)); } catch (e) { warn('MEDA weather', e); live.wx.err = errText(e); }
+  renderWeather();
+}
+// While the page is visible: DSN Now every 30 s while its panel is on screen, and the raw images every 10 minutes.
+function updateLive() {
+  const D = live.dsn, t = Date.now();
+  if (!document.hidden) {
+    if (!D.busy && t >= D.next && (!phone.matches || tab === 'comms')) loadDSN();
+    if (!live.raw.busy && t >= live.raw.next) loadRaw();
+  }
+  dsnAge();
+}
+
 /* ===================== IMAGES VIEW ===================== */
 // The middle of the screen shows the map or the images (on a phone, images have their own tab). The pictures on
 // Earth line up in a strip, the latest drive's first; the selected one is drawn here from the terrain, a band of
 // rows at a time, over its thumbnail. Scenes, thumbnails and full frames are kept in memory for a while.
 let center = 'map';
-const cam = { list: [], key: '', sel: null, auto: true, job: 0, seen: -Infinity, shown: false, scenes: new Map(), thumbs: new Map(), frames: new Map(), queue: [], busy: false, retry: 0, failed: false };
+const cam = { source: 'sim', list: [], key: '', sel: null, auto: true, job: 0, seen: -Infinity, shown: false, scenes: new Map(), thumbs: new Map(), frames: new Map(), queue: [], busy: false, retry: 0, failed: false };
 const CAM_RETRY = 30000;   // after a scene fails to load, as for the map's layers
 const phone = matchMedia('(max-width: 899px)');
 const camShown = () => (phone.matches ? tab === 'images' : center === 'images');
@@ -2908,7 +3165,7 @@ async function pumpThumbs() {
   if (cam.busy) return;
   cam.busy = true;
   try {
-    while (cam.queue.length && camShown()) {
+    while (cam.queue.length && camShown() && cam.source === 'sim') {
       const img = cam.queue.shift();
       if (cam.thumbs.has(img.key)) continue;
       const sc = await sceneFor(img), c = document.createElement('canvas');
@@ -2923,7 +3180,7 @@ async function pumpThumbs() {
   } catch (e) {
     warn('images', e);
     cam.retry = performance.now() + CAM_RETRY;
-    camNote("Couldn't build the scene: " + e.message + '. Trying again in a while.');
+    if (cam.source === 'sim') camNote("Couldn't build the scene: " + e.message + '. Trying again in a while.');
   } finally { cam.busy = false; }
 }
 // Draws the selected picture: the full frame if Earth has it, else its thumbnail, blown up. thumbOnly: just the
@@ -2991,10 +3248,11 @@ function renderStrip() {
   for (const c of document.querySelectorAll('#cam-strip canvas')) { const t = cam.thumbs.get(c.dataset.key); if (t) c.getContext('2d').drawImage(t, 0, 0); }
 }
 function updateImages(now) {
-  const list = imagesOnEarth(now), key = list.map((e) => e.img.key + (e.full ? 'f' : 't')).join(), on = camShown();
+  const list = imagesOnEarth(now), key = list.map((e) => e.img.key + (e.full ? 'f' : 't')).join(), sim = cam.source === 'sim', on = camShown() && sim;
   const fresh = cam.seen === -Infinity ? 0 : list.filter((e) => (e.full || e.thumb).onEarth > cam.seen).length, label = 'Images' + (fresh && !on ? ' (' + fresh + ' new)' : '');
   setText('go-images', label); setText('tab-images', 'Images' + (fresh && !on ? ' +' + fresh : ''));
   if (cam.seen === -Infinity || on) cam.seen = now;
+  if (!sim) { if (camShown()) updatePhotos(); return; }
   if (key !== cam.key) {
     cam.key = key; cam.list = list;
     setText('cam-chip', list.length + ' ON EARTH');
@@ -3012,11 +3270,158 @@ function updateImages(now) {
   if (cam.failed) showImage();
   pumpThumbs();
 }
+/* The real rover's pictures, from NASA's raw images: each frame put together on a canvas from the products sent. */
+const SIM_NOTE = "Drawn here from the real elevation models and orbital images, the modeled rocks and a simplified rover, through each camera's real position, pointing and lens. Press Perseverance for the real rover's own latest pictures.";
+const REAL_NOTE = "The real rover's latest raw images from its left Navcam and Hazcams, newest first, as NASA publishes them. Each picture is put together from the products the rover sent for it: the whole frame cut down, tiles of it, or both, so parts may be sharper than the rest, or missing. Raw images aren't color-balanced. Images: NASA/JPL-Caltech.";
+const PHOTO_TW = 160, PHOTO_TH = 120;   // strip thumbnails, shown at 80 x 60
+const realShown = () => camShown() && cam.source === 'real';
+const photoKey = (fr) => fr.key + ':' + fr.parts.length;
+const photoTime = (fr) => (fr.stamp ? fr.stamp.slice(10, 18) : fmtHours(lmst(fr.t), true));
+function setSource(s) {
+  if (cam.source !== s) { cam.source = s; cam.key = ''; live.raw.key = ''; cam.job++; live.raw.job++; saveState(); }
+  applySource();
+  updateImages(clock.now());
+}
+function applySource() {
+  const real = cam.source === 'real';
+  $('src-sim').setAttribute('aria-pressed', String(!real));
+  $('src-real').setAttribute('aria-pressed', String(real));
+  $('cam-canvas').hidden = real;
+  $('cam-photo').hidden = !real;
+  $('cam-strip').setAttribute('aria-label', real ? "NASA's raw images, the latest first" : "Pictures on Earth, the latest drive's first");
+  setText('cam-note', real ? REAL_NOTE : SIM_NOTE);
+  camNote('');
+}
+// Draws a frame into a canvas as its products load, coarse to fine, each where it sits on the sensor, over a
+// stand-in (its thumbnail) if given. Stops drawing once alive() is false. Resolves with how many products loaded.
+function drawFrame(fr, c, maxW, maxH, thumb, alive = () => true, onLoad = null, under = null) {
+  const L = frameLayout(fr, maxW, maxH, thumb), ctx = c.getContext('2d'), got = [];
+  if (c.width !== L.w || c.height !== L.h) { c.width = L.w; c.height = L.h; }
+  const paint = () => {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, L.w, L.h);
+    if (under) ctx.drawImage(under, 0, 0, L.w, L.h);
+    L.parts.forEach((p, i) => { if (got[i]) ctx.drawImage(got[i], p.x, p.y, p.w, p.h); });
+  };
+  paint();
+  let n = 0;
+  return Promise.all(L.parts.map((p, i) => new Promise((done) => {
+    const im = new Image();
+    im.onload = () => { if (alive()) { got[i] = im; n++; paint(); if (onLoad) onLoad(n, L.parts.length); } done(); };
+    im.onerror = () => done();
+    im.src = p.url;
+  }))).then(() => n);
+}
+function showPhoto() {
+  const R = live.raw, fr = (R.frames || []).find((f) => f.key === R.sel), c = $('cam-photo'), token = ++R.job;
+  R.failed = false;
+  if (!fr) {
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
+    c.setAttribute('aria-label', 'No image selected');
+    camNote(R.frames ? (R.frames.length ? '' : "There are no pictures in NASA's feed.") : R.err ? "Couldn't load NASA's raw images: " + R.err + '. Trying again in a while.' : "Loading NASA's raw images…");
+    return;
+  }
+  c.setAttribute('aria-label', CAMS[fr.cam].name + ', ' + (fr.stamp || 'sol ' + fr.sol) + ", from NASA's raw images");
+  const total = frameLayout(fr, IMG_W, IMG_H, false).parts.length;
+  camNote("Loading NASA's picture…");
+  drawFrame(fr, c, IMG_W, IMG_H, false, () => token === R.job, (k) => camNote(k < total ? "Loading NASA's picture: " + k + ' of ' + total + ' parts' : ''), R.thumbs.get(photoKey(fr))).then((n) => {
+    if (token !== R.job) return;
+    if (!n) { R.failed = true; R.retry = performance.now() + CAM_RETRY; camNote("Couldn't load the picture from NASA's site. Trying again in a while."); } else if (n < total) camNote('Only ' + n + ' of its ' + total + ' parts loaded.');
+  });
+}
+function selectPhoto(key, auto) {
+  const R = live.raw;
+  if (R.sel === key) return;
+  R.sel = key; R.auto = !!auto;
+  for (const b of document.querySelectorAll('#cam-strip button')) b.setAttribute('aria-pressed', String(b.dataset.real === key));
+  renderPhotoMeta();
+  showPhoto();
+}
+// What the rover sent of a frame, e.g. "the whole frame cut down 4× and 6 tiles cut down 2×".
+function partsText(fr) {
+  const groups = [];
+  for (const p of fr.parts) {
+    const whole = p.x === 0 && p.y === 0 && p.w === SENSOR_W && p.h === SENSOR_H, g = groups.find((q) => q.scale === p.scale && q.whole === whole);
+    if (g) g.n++; else groups.push({ scale: p.scale, whole, n: 1 });
+  }
+  return groups.map((g) => (g.whole ? 'the whole frame' : g.n + (g.n > 1 ? ' tiles' : ' tile')) + (g.scale > 1 ? ' cut down ' + g.scale + '×' : ' at full resolution')).join(' and ');
+}
+function renderPhotoMeta() {
+  const fr = (live.raw.frames || []).find((f) => f.key === live.raw.sel), row = (k, v) => '<dt>' + k + '</dt><dd>' + v + '</dd>';
+  if (!fr) { $('cam-meta').innerHTML = ''; return; }
+  const aim = Number.isFinite(fr.az) && Number.isFinite(fr.el) ? ', pointed az ' + fr.az.toFixed(1) + '° el ' + fr.el.toFixed(1) + "° from the rover's heading" : '';
+  $('cam-meta').innerHTML = row('Product', esc(fr.id) + ': ' + partsText(fr))
+    + row('Camera', esc(CAMS[fr.cam].name) + (fr.cam === 'NCAM' ? '' : ', fixed to the body') + aim)
+    + row('Taken', esc(fr.stamp || 'Sol ' + fr.sol) + ' · ' + fmtDOY(fr.t) + ' UTC' + (Number.isFinite(fr.sclk) ? ' · SCLK ' + fr.sclk.toFixed(3) : ''))
+    + row('Where', 'RMC ' + fr.site + '_' + fr.drive)
+    + row('On Earth', fmtDOY(fr.got) + ' UTC, ' + fmtDur((fr.got - fr.t) / 1000) + ' after it was taken' + (fr.gotLast - fr.got > MIN ? ', the last part ' + fmtDur((fr.gotLast - fr.t) / 1000) + ' after' : ''))
+    + row('Credit', 'NASA/JPL-Caltech · <a href="' + esc(fr.link) + '" target="_blank" rel="noopener">on NASA\'s site</a>');
+}
+function paintPhotoThumb(c) {
+  const t = live.raw.thumbs.get(c.dataset.thumb);
+  if (!t) return;
+  if (c.width !== t.width || c.height !== t.height) { c.width = t.width; c.height = t.height; }
+  c.getContext('2d').drawImage(t, 0, 0);
+}
+function renderPhotoStrip() {
+  const R = live.raw;
+  let html = '', set = null;
+  for (const fr of R.frames || []) {
+    if (fr.sol + ':' + fr.site + '_' + fr.drive !== set) {
+      set = fr.sol + ':' + fr.site + '_' + fr.drive;
+      html += '<li class="set">Sol ' + fr.sol + '<span>' + fr.site + '_' + fr.drive + '</span></li>';
+    }
+    html += '<li><button type="button" data-real="' + esc(fr.key) + '" aria-pressed="' + (fr.key === R.sel) + '" title="' + esc(CAMS[fr.cam].name + ', ' + photoTime(fr) + ' LMST') + '">'
+      + '<canvas width="' + PHOTO_TW + '" height="' + PHOTO_TH + '" data-thumb="' + esc(photoKey(fr)) + '"></canvas><span>' + fr.cam + ' ' + photoTime(fr).slice(0, 5) + '</span></button></li>';
+  }
+  $('cam-strip').innerHTML = html || '<li class="note">' + (R.frames ? 'No pictures.' : R.err ? "Couldn't load NASA's raw images." : 'Loading…') + '</li>';
+  for (const c of document.querySelectorAll('#cam-strip canvas[data-thumb]')) paintPhotoThumb(c);
+}
+// Thumbnails load one frame at a time, newest first, while the pictures are on screen.
+async function pumpPhotoThumbs() {
+  const R = live.raw;
+  if (R.pumping || performance.now() < R.retry) return;
+  R.pumping = true;
+  try {
+    for (const fr of R.frames || []) {
+      if (!realShown()) break;
+      const k = photoKey(fr);
+      if (R.thumbs.has(k)) continue;
+      const c = document.createElement('canvas');
+      if (!(await drawFrame(fr, c, PHOTO_TW, PHOTO_TH, true))) { R.retry = performance.now() + CAM_RETRY; break; }
+      R.thumbs.set(k, c);
+      const s = document.querySelector('#cam-strip canvas[data-thumb="' + k + '"]');
+      if (s) paintPhotoThumb(s);
+    }
+  } finally { R.pumping = false; }
+}
+function updatePhotos() {
+  const R = live.raw, frames = R.frames || [], key = R.frames ? frames.map(photoKey).join() : 'none:' + R.err;
+  if (key !== R.key) {
+    R.key = key;
+    for (const k of [...R.thumbs.keys()]) if (!frames.some((f) => photoKey(f) === k)) R.thumbs.delete(k);
+    setText('cam-chip', frames.length ? 'SOL ' + frames[0].sol : R.err ? 'OFFLINE' : 'LOADING');
+    // Follow the newest picture until one is picked.
+    if (R.auto || !frames.some((f) => f.key === R.sel)) { R.sel = frames.length ? frames[0].key : null; R.auto = true; }
+    renderPhotoStrip(); renderPhotoMeta(); showPhoto();
+  }
+  if (performance.now() < R.retry) return;
+  if (R.failed) showPhoto();
+  pumpPhotoThumbs();
+}
 function setupImages() {
   $('go-images').addEventListener('click', () => setCenter('images'));
   $('cam-map').addEventListener('click', () => setCenter('map'));
-  $('cam-strip').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-key]'); if (b) selectImage(b.dataset.key, false); });
-  phone.addEventListener('change', () => { cam.key = ''; showTab(); });
+  $('src-sim').addEventListener('click', () => setSource('sim'));
+  $('src-real').addEventListener('click', () => setSource('real'));
+  $('go-photos').addEventListener('click', () => { setSource('real'); setCenter('images'); });
+  $('cam-strip').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-key], button[data-real]');
+    if (b && b.dataset.real) selectPhoto(b.dataset.real, false); else if (b) selectImage(b.dataset.key, false);
+  });
+  phone.addEventListener('change', () => { cam.key = ''; live.raw.key = ''; showTab(); });
+  applySource();
 }
 
 /* ===================== SELF TEST (runs only with #test) ===================== */
@@ -3293,6 +3698,48 @@ async function selfTest() {
     let diff = 0;
     for (let i = 0; i < banded.img.data.length; i++) if (banded.img.data[i] !== lj.img.data[i]) diff++;
     ok(diff === 0, 'an image drawn a band of rows at a time comes out exactly as one drawn at once', diff + ' values differ');
+    // NASA's live feeds: the local times it stamps on the rover's raw images against this page's, and the parsers.
+    for (const [utc, stamp] of [['2021-06-01T14:24:18.590', 'Sol-00100M15:35:35.128'], ['2023-02-08T05:40:23.374', 'Sol-00700M18:53:44.399'], ['2024-10-16T12:13:14.545', 'Sol-01300M13:42:43.470'], ['2026-12-10T11:41:42.254', 'Sol-02064M13:07:23.167']]) {
+      const t = utcMs(utc), m = SOL_STAMP.exec(stamp), off = (lmst(t) - (+m[2] + m[3] / 60 + m[4] / 3600)) * 3600;
+      ok(solAt(t) === +m[1] && Math.abs(off) < 2, 'a real raw image taken at ' + utc + ' UTC is stamped ' + stamp + ', and this page agrees within 2 s', fmtSolTime(solAt(t), lmst(t)) + ', ' + off.toFixed(2) + ' s off');
+    }
+    near(2 * earthMars(Date.UTC(2026, 11, 12, 14, 57, 40)).owlt, 1070, 6, 'round-trip light time to MRO, as DSN Now gave it (to three figures) on 2026-12-12, s');
+    const rawE = (id, cam, utc, rect, scale, link) => ({
+      imageid: id, sol: 2064, site: 93, drive: '254', camera: { instrument: cam }, date_taken_utc: utc, date_taken_mars: 'Sol-02064M13:05:43.820', date_received: '2026-12-10T15:11:08Z',
+      extended: { sclk: '850173255.489', mastAz: '-11.3', mastEl: '-25.9', scaleFactor: String(scale), subframeRect: rect },
+      image_files: { small: 'https://mars.nasa.gov/raw/' + id + '_320.jpg', medium: 'https://mars.nasa.gov/raw/' + id + '_800.jpg', large: 'https://mars.nasa.gov/raw/' + id + '_1200.jpg' },
+      link: link || 'https://mars.nasa.gov/mars2020/multimedia/raw-images/' + id,
+    });
+    const NB = 'NLF_2064_0850173255_489ECM_N0930254NCAM00709', FB = 'FLF_2064_0850173357_566ECM_N0930254FHAZ02008', FT = '2026-12-10T11:41:42.254';
+    const rawJ = { images: [
+      rawE(FB + '_01_195J', 'FRONT_HAZCAM_LEFT_A', FT, '(1,1,2560,1920)', 2), rawE(FB + '_02_195J', 'FRONT_HAZCAM_LEFT_A', FT, '(2561,1,2560,1920)', 2),
+      rawE(FB + '_03_195J', 'FRONT_HAZCAM_LEFT_A', FT, '(1,1921,2560,1920)', 2, 'javascript:alert(1)'),
+      rawE('CR0_2064_0850173300_000ECM_N0930254CHEM00001_01_295J', 'CHEMCAM_RMI', FT, '(1,1,2048,2048)', 1),
+      rawE('XLF_2064_0850173300_000ECM_N0930254NCAM00001_01_295J', 'constructor', FT, '(1,1,5120,3840)', 4),
+      rawE(NB + '_02_090J', 'NAVCAM_LEFT', '2026-12-10T11:40:00.157', '(2417,1609,1296,976)', 1), rawE('NLE' + NB.slice(3).replace('ECM', 'EBY') + '_02_090J', 'NAVCAM_LEFT', '2026-12-10T11:40:00.157', '(2417,1609,1296,976)', 1),
+      rawE(NB + '_19_295J', 'NAVCAM_LEFT', '2026-12-10T11:40:00.157', '(1,1,5120,3840)', 4),
+    ] };
+    const frs = parseRawImages(rawJ), [fh, nv] = frs;
+    ok(frs.length === 2 && fh.id === FB && fh.cam === 'FHAZ' && fh.parts.length === 2 && nv.id === NB && nv.cam === 'NCAM' && nv.parts.length === 2,
+      "NASA's raw images group into one frame per exposure, newest first, leaving out second copies, other cameras and links off NASA's site", frs.map((f) => f.id + ' ' + f.parts.length).join(', '));
+    ok(nv.parts[0].scale === 4 && JSON.stringify(nv.box) === '{"x":0,"y":0,"w":5120,"h":3840}' && JSON.stringify(fh.box) === '{"x":0,"y":0,"w":5120,"h":1920}' && nv.t === Date.UTC(2026, 11, 10, 11, 40, 0, 157) && nv.drive === 254,
+      "a frame's products go coarse to fine, and cover the part of the sensor they came from", JSON.stringify(nv.box) + ' ' + JSON.stringify(fh.box));
+    const lay = frameLayout(nv, IMG_W, IMG_H, false), lt = frameLayout(nv, PHOTO_TW, PHOTO_TH, true), lf = frameLayout(fh, IMG_W, IMG_H, false);
+    ok(lay.w === 1280 && lay.h === 960 && lay.parts[0].url.endsWith('_1200.jpg') && lay.parts[0].w === 1280 && lay.parts[1].x === 604 && lay.parts[1].y === 402 && lay.parts[1].w === 324 && lay.parts[1].url.endsWith('_320.jpg'),
+      'each product of a frame is drawn where it sits, from the rendition that suits its size', JSON.stringify(lay));
+    ok(lt.parts.length === 1 && lt.w === 160 && lt.parts[0].url.endsWith('_320.jpg') && lf.w === 1280 && lf.h === 480 && lf.parts.every((p) => p.w === 640 && p.url.endsWith('_800.jpg')), "a thumbnail needs only the whole frame, and a band of tiles keeps its shape", JSON.stringify([lt, lf]));
+    ok(parseRawImages(rawJ, rawJ.images.length).length === 1 && parseRawImages({ images: [null, 7, { imageid: 5 }] }).length === 0 && parseRawImages(null).length === 0, 'a full page drops its oldest frame, which may go on over the page, and junk is skipped');
+    ok(utcMs('2026-12-10T15:11:08Z') === Date.UTC(2026, 11, 10, 15, 11, 8) && Number.isNaN(utcMs('10 Dec 2026')) && partsText(nv) === 'the whole frame cut down 4× and 1 tile at full resolution', 'times and products read as NASA writes them', partsText(nv));
+    const wx = parseWeather({ sols: [{ sol: '1132', terrestrial_date: '2024-04-26', min_temp: -77.9, max_temp: -23.4, pressure: 774.1 }, { sol: '1133', terrestrial_date: '2024-04-27', min_temp: -79.3, max_temp: '-24.7', pressure: '--' }, { sol: '1134', terrestrial_date: '2024-04-28', min_temp: '', max_temp: ' ' }] });
+    ok(wx && wx.sol === 1133 && wx.max === -24.7 && Number.isNaN(wx.p) && parseWeather({ sols: 'x' }) === null, 'the weather report is the latest sol with temperatures, read strictly', JSON.stringify(wx));
+    const dx = parseDSN('<dsn><station name="cdscc" friendlyName="Canberra"/><dish name="DSS43" isMSPA="true"><downSignal active="true" dataRate="2000" band="X" spacecraft="M20"/><downSignal active="false" dataRate="0" band="X" spacecraft="MRO"/>'
+      + '<upSignal active="true" dataRate="0" band="X" spacecraft="M20"/><target name="M20" rtlt="1070"/><target name="MRO" rtlt="1070"/></dish><station name="gdscc" friendlyName="Goldstone"/>'
+      + '<dish name="DSS25"><downSignal active="true" dataRate="152800" band="X" spacecraft="JNO"/><target name="JNO" rtlt="4840"/></dish><timestamp>1797087460000</timestamp></dsn>');
+    const dm = dx && marsContacts(dx);
+    ok(dx && dx.t === 1797087460000 && dx.dishes.length === 2 && dx.dishes[0].station === 'Canberra' && dx.dishes[1].station === 'Goldstone', 'DSN Now parses, each antenna under its complex', dx && JSON.stringify(dx.dishes.map((d) => d.name + '@' + d.station)));
+    ok(dm && dm.mars.length === 2 && dm.mars[0].name === 'Perseverance' && dm.mars[0].sig.length === 2 && dm.mars[1].sig.length === 0 && dm.mars[0].rtlt === 1070 && dm.other.join() === 'JNO', 'its Mars contacts are picked out, each with its live signals', dm && JSON.stringify(dm.mars.map((m) => m.craft + ':' + m.sig.length)));
+    // Broken XML comes back with a <parsererror> in it (Firefox also logs it, so it isn't fed in here).
+    ok(parseDSN('<dsn><parsererror/></dsn>') === null && parseDSN('<html><body></body></html>') === null, "data the XML parser turns down, or that isn't DSN Now's, is turned down");
     // The COG reader, against files built here, as classic TIFF and BigTIFF.
     for (const big of [false, true]) {
       await cogRoundTrip({ big, name: '16-bit image, predictor 2, Deflate', bits: 16, fmt: 1, predictor: 2, compression: 8 }, ok);
@@ -3333,10 +3780,12 @@ setupMap();
 setupPlan();
 setupImages();
 showTab();
+renderDSN();
 tick();
 setInterval(tick, 250);
 setInterval(saveState, 10000);
 loadTraverse();
+loadWeather();
 </script>
 </body>
 </html>
