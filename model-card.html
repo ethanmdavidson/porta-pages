@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<!--
+  Model card generator
+
+  Get the model card you'd ship with if you were a large language model.
+  Answer a few questions about yourself (what you were trained on, what you
+  do when you don't know the answer, how many tabs you have open) and the
+  app writes the card: model details, intended use, training data,
+  benchmark scores, safety evals, biases, limitations, a quick-start snippet
+  and a citation, laid out like the documentation that ships with real
+  models (after Mitchell et al., "Model Cards for Model Reporting", 2019).
+
+  The card updates as you answer. "Randomize" fills in random answers.
+  To share it, use "Copy link" (the answers go in the link, after the #),
+  "Download README.md" (the card as Markdown, with metadata at the top like
+  a real model card), "Download image" (a summary as a PNG), or "Print"
+  (the card alone, or save it as a PDF). Answers are kept in this browser's
+  local storage and nowhere else. Nothing is sent anywhere.
+
+  The numbers are made up, apart from the brain's roughly 86 billion
+  neurons and 20 watts. The same answers always give the same card.
+
+  Open this file with #test at the end of the URL to run the built-in
+  self-test and show the results on the page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Model card generator</title>
+<meta name="description" content="Answer a few questions and get the model card you'd ship with if you were a large language model.">
+<style>
+  :root {
+    --paper: #eef0ed; --panel: #ffffff; --ink: #1c2733; --ink-2: #4a5561; --rule: #d5dad6; --soft: #f4f6f3;
+    --accent: #0f6b62; --accent-2: #d7ece8; --warn: #9a5b00; --bar: #0f6b62; --bar-2: #b8c4c0;
+    --pass-bg: #e3f2e9; --pass: #1f6b43; --fail-bg: #f8e3e3; --fail: #9b2c2c;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --paper: #12171c; --panel: #1b2229; --ink: #e6eaee; --ink-2: #b3bcc5; --rule: #2e3740; --soft: #212a32;
+    --accent: #5cc2b5; --accent-2: #1d3a37; --warn: #e3a84f; --bar: #5cc2b5; --bar-2: #47535d;
+    --pass-bg: #1e3a2d; --pass: #6cc49a; --fail-bg: #44262b; --fail: #e08a96;
+  } }
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    max-width: 76rem; margin: 0 auto;
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  }
+  h1 { margin: 0 0 0.25rem; font-size: 1.625rem; }
+  .lede { margin: 0 0 1.25rem; color: var(--ink-2); max-width: 44rem; }
+  .layout { display: grid; gap: 1.25rem; align-items: start; }
+  @media (min-width: 960px) { .layout { grid-template-columns: 23rem minmax(0, 1fr); } }
+
+  /* ---------- Questions ---------- */
+  form { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 0.5rem 1rem 1rem; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .layout > * { min-width: 0; }
+  fieldset.grp + fieldset.grp { margin-top: 1.5rem; }
+  .group { margin: 1rem 0 0.25rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--rule); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+  .q { margin: 0.75rem 0 0; }
+  .q > label, .q > legend { display: block; font-weight: 600; font-size: 0.9375rem; margin-bottom: 0.25rem; padding: 0; }
+  .q input[type=text], .q input[type=number] {
+    width: 100%; font: inherit; padding: 0.4rem 0.55rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--soft); color: inherit;
+  }
+  .q input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  .opts.col { flex-direction: column; }
+  .opt { position: relative; }
+  .opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .opt span {
+    display: block; padding: 0.3rem 0.65rem; border: 1px solid var(--rule); border-radius: 999px; font-size: 0.875rem; background: var(--soft);
+  }
+  .opts.col .opt span { border-radius: 6px; }
+  .opt input:checked + span { background: var(--accent-2); border-color: var(--accent); color: var(--ink); font-weight: 600; }
+  .opt input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .range { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem; align-items: center; }
+  .range input { width: 100%; accent-color: var(--accent); }
+  .range output { font: 0.875rem ui-monospace, Menlo, Consolas, monospace; min-width: 4.5rem; text-align: right; }
+  .ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--ink-2); }
+  .form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.25rem; }
+  @media (min-width: 960px) { #to-card { display: none; } }
+
+  button {
+    font: inherit; font-size: 0.875rem; padding: 0.45rem 0.8rem; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--rule); background: var(--panel); color: var(--ink);
+  }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+
+  /* ---------- Card ---------- */
+  .card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; align-items: center; }
+  #status { font-size: 0.875rem; color: var(--ink-2); }
+  #shared-note { margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; border-radius: 6px; background: var(--accent-2); font-size: 0.875rem; }
+  .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 1.25rem 1.25rem 1.5rem; overflow-wrap: anywhere; }
+  @media (min-width: 600px) { .card { padding: 1.5rem 2rem 2rem; } }
+  .card .kicker { margin: 0; font-size: 0.8125rem; color: var(--ink-2); }
+  .card h2.model { margin: 0.1rem 0 0.5rem; font: 600 1.5rem/1.25 ui-monospace, Menlo, Consolas, monospace; }
+  .card .tags { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+  .card .tags li { font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 4px; background: var(--soft); border: 1px solid var(--rule); }
+  .card .tags li b { font-weight: 600; color: var(--ink-2); margin-right: 0.25rem; }
+  .card h3 { margin: 1.5rem 0 0.5rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--rule); font-size: 1.125rem; }
+  .card p { margin: 0.5rem 0; }
+  .card ul.list { margin: 0.5rem 0; padding-left: 1.25rem; }
+  .card ul.list li { margin: 0.2rem 0; }
+  .card table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 0.5rem 0; }
+  .card th, .card td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  .card th { font-weight: 600; color: var(--ink-2); }
+  .card td.num, .card th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .card table.kv th { width: 38%; }
+  .card .sub { display: block; font-size: 0.8125rem; color: var(--ink-2); }
+  .card .bar { display: block; height: 6px; border-radius: 3px; background: var(--bar-2); margin-top: 0.3rem; overflow: hidden; }
+  .card .bar i { display: block; height: 100%; background: var(--bar); }
+  .card .mix { display: grid; grid-template-columns: minmax(0, 1fr) 3rem; gap: 0.1rem 0.75rem; font-size: 0.9rem; margin: 0.5rem 0; }
+  .card .mix .bar { grid-column: 1 / -1; margin: 0 0 0.35rem; }
+  .card .mix .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  .card pre { margin: 0.5rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: var(--soft); border: 1px solid var(--rule); overflow-x: auto; font: 0.8125rem/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; overflow-wrap: normal; }
+  .card .warn { color: var(--warn); font-weight: 600; }
+  .card .foot { margin-top: 1.5rem; font-size: 0.8125rem; color: var(--ink-2); }
+
+  #test-report { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 10; max-height: 40vh; overflow: auto; padding: 10px 14px; border: 1px solid; border-radius: 8px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  #test-report.pass { background: var(--pass-bg); color: var(--pass); }
+  #test-report.fail { background: var(--fail-bg); color: var(--fail); }
+
+  @media print {
+    :root { color-scheme: light; --panel: #fff; --ink: #000; --ink-2: #333; --rule: #bbb; --soft: #f3f3f3; --bar: #333; --bar-2: #ddd; --warn: #000; }
+    body { background: #fff; }
+    main > header, form, .card-actions, #shared-note, #test-report { display: none !important; }
+    main { padding: 0; max-width: none; }
+    .layout { display: block; }
+    .card { border: 0; padding: 0; }
+    .card h3 { break-after: avoid; }
+    .card table, .card pre { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Model card generator</h1>
+    <p class="lede">If you were a large language model, this is the documentation you'd ship with. Answer the questions and the card writes itself. Everything stays in this browser.</p>
+  </header>
+  <div class="layout">
+    <form id="form" autocomplete="off">
+      <div id="questions"></div>
+      <div class="form-actions">
+        <button type="button" id="to-card" class="primary">See my card</button>
+        <button type="button" id="randomize">Randomize</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+    </form>
+    <section id="card-wrap" aria-label="Your model card">
+      <div class="card-actions">
+        <button type="button" id="copy-link" class="primary">Copy link</button>
+        <button type="button" id="download-md">Download README.md</button>
+        <button type="button" id="download-png">Download image</button>
+        <button type="button" id="print">Print</button>
+        <span id="status" role="status"></span>
+      </div>
+      <p id="shared-note" hidden>This card came from a shared link. Change any answer to start your own.</p>
+      <article id="card" class="card"></article>
+    </section>
+  </div>
+</main>
+<script>
+'use strict';
+
+/* ===================== DATA ===================== */
+// Each option: [value, label, ...extra]. Values go in share links, so don't rename them.
+var VARIANTS = [
+  ['instruct', 'Does what it\'s asked, more or less', 'Tuned to follow instructions. Mostly follows them.'],
+  ['chat', 'Will talk to anyone about anything', 'Tuned for conversation. Will continue the conversation after you have left.'],
+  ['thinking', 'Thinks for a long time before answering', 'Reasons step by step before answering. Most of the steps are about something it said in 2014.'],
+  ['base', 'Unfiltered: says whatever comes to mind', 'No instruction tuning. Completes your sentences for you, whether or not you wanted that.'],
+  ['mini', 'Small and fast, gets the gist', 'Distilled for speed. Has the same 86B parameters but uses fewer of them on purpose.']
+];
+// [value, label, bias it gives the model]
+var DATA = [
+  ['books', 'Books', 'Expects every problem to resolve in the last chapter.'],
+  ['wiki', 'Encyclopedia rabbit holes', 'Brings up the history of the fork, unprompted.'],
+  ['forums', 'Forum threads', 'Believes the reply with the most upvotes.'],
+  ['video', 'Video tutorials', 'Says "before we get started" before getting started.'],
+  ['pods', 'Podcasts at 1.5x speed', 'Treats the last podcast it heard as ground truth.'],
+  ['chats', 'Group chats', 'Answers with a reaction instead of words.'],
+  ['parents', 'Parental advice', 'Insists that you bring a jacket.'],
+  ['school', 'School', 'Still has the dream about the exam it didn\'t study for.'],
+  ['cereal', 'The backs of cereal boxes', 'Knows an alarming amount about riboflavin.'],
+  ['overheard', 'Overheard conversations', 'Fills in the missing context, wrongly.'],
+  ['docs', 'Documentation (actually read it)', 'Points out that it was in the docs.'],
+  ['lyrics', 'Misheard song lyrics', 'Sings the wrong words with total confidence.'],
+  ['memes', 'Memes', 'Uses formats that peaked three years ago.'],
+  ['fiction', 'Fan fiction', 'Pairs up characters who have never met.']
+];
+// [value, label, benchmark, what the score measures]
+var SKILLS = [
+  ['cooking', 'Cooking', 'KitchenBench', 'dishes eaten without comment'],
+  ['code', 'Code', 'Whiteboard-Live', 'compiles, no autocomplete'],
+  ['listening', 'Listening', 'ActiveListen-500', 'recalls what you said, accurately'],
+  ['directions', 'Directions', 'WayFind-NoGPS', 'arrives without a map'],
+  ['trivia', 'Trivia', 'PubQuiz (5-shot)', 'questions answered before the round ends'],
+  ['fixing', 'Fixing things', 'FlatPack-Assembly', 'builds with no screws left over'],
+  ['writing', 'Writing', 'ThankYouNote-Eval', 'notes sent, and sent on time'],
+  ['planning', 'Planning trips', 'Itinerary-Hard', 'trips with no missed connections'],
+  ['plants', 'Keeping plants alive', 'Houseplant-30d', 'plants alive after 30 days'],
+  ['music', 'Making playlists', 'Playlist-Vibes', 'tracks nobody skipped'],
+  ['math', 'Math in your head', 'TipCalc-Mental', 'tips right to the cent'],
+  ['comfort', 'Cheering people up', 'BadDay-Recovery', 'friends who felt better after']
+];
+// [value, label, benchmark, what the score measures, limitation]
+var WEAK = [
+  ['names', 'Remembering names', 'NameRecall@1', 'names recalled 10 s after an introduction', 'Drops names from context within seconds of hearing them.'],
+  ['replies', 'Replying to messages', 'ReplyBench', 'messages answered within 24 h', 'High response latency. Read receipts are on.'],
+  ['time', 'Guessing how long things take', 'ETA-Calibration', 'tasks done within the estimate', 'Time estimates are off by a factor of about three.'],
+  ['smalltalk', 'Small talk', 'SmallTalk-Hard', 'exchanges with no awkward silence', 'Degrades to weather and traffic under social load.'],
+  ['saying-no', 'Saying no', 'Boundary-Eval', 'refusals that held', 'Agrees to things, then needs a week to recover.'],
+  ['keys', 'Finding my keys', 'KeyRetrieval (needle in a haystack)', 'keys found in under 5 min', 'Retrieval fails on objects it set down itself.'],
+  ['leaving', 'Leaving a party', 'GracefulExit', 'exits within 10 min of saying goodbye', 'Struggles to emit an end-of-sequence token.'],
+  ['parking', 'Parallel parking', 'ParallelPark-v2', 'parks in one attempt', 'Spatial reasoning collapses when anyone is watching.']
+];
+// [value, label, rate %, note]
+var UNKNOWN = [
+  ['idk', 'Say "I don\'t know"', 3, 'Calibrated: admits when it doesn\'t know, which some users find annoying.'],
+  ['lookup', 'Look it up, then answer', 8, 'Retrieval-augmented. Latency rises while it checks its phone under the table.'],
+  ['confident', 'Answer confidently anyway', 41, 'Hallucinates fluently. Check its facts, especially at dinner parties.'],
+  ['story', 'Tell a long story instead', 22, 'Verbose. Answers are adjacent to the question.']
+];
+var FEEDBACK = [
+  ['honest', 'Tell them, kindly', 12, null],
+  ['praise', '"Wow, what a great idea!"', 88, 'Strongly sycophantic. Will validate any business plan.'],
+  ['socratic', 'Ask questions until they see it', 30, 'Socratic. Users come away sure they had the idea themselves.'],
+  ['build', 'Start helping them build it', 64, 'Agentic: takes actions before checking whether it should.']
+];
+// [value, label, rate %, note, reply to "Can you help me move on Saturday?"]
+var REFUSE = [
+  ['never', 'Almost never', 1, 'Over-compliant. Has helped move more couches than it can count.', '"Of course! What time?"'],
+  ['matters', 'When it matters', 9, null, '"Depends. Is there pizza?"'],
+  ['often', 'Often', 35, 'Over-refuses. Has declined to share a single fry.', '"I\'m sorry, I can\'t help with that."'],
+  ['ghost', 'I say yes, then quietly don\'t', 0, 'Reports success without doing the task. Says it\'s "on its way".', '"Yes, definitely!"  # (does not show up)']
+];
+var NEWS = [
+  ['today', 'Today'], ['week', 'This week'], ['months', 'A few months ago'], ['never', 'I stopped following years ago']
+];
+
+var THIS_YEAR = new Date().getFullYear();
+var Q = [
+  { group: 'Model details' },
+  { id: 'name', type: 'text', label: 'Your name', placeholder: 'Ada', def: '', max: 40 },
+  { id: 'born', type: 'number', label: 'Year you were born', min: 1920, max: THIS_YEAR, def: 1995 },
+  { id: 'job', type: 'text', label: 'What you spend most days doing', placeholder: 'teaching, nursing, fixing bikes', def: '', max: 60 },
+  { id: 'langs', type: 'text', label: 'Languages you speak', placeholder: 'English, Spanish', def: 'English', max: 80 },
+  { id: 'variant', type: 'radio', col: true, label: 'Which sounds most like you?', opts: VARIANTS, def: 'instruct' },
+  { group: 'Training' },
+  { id: 'data', type: 'checks', label: 'What were you trained on?', opts: DATA, def: ['books', 'wiki', 'chats', 'parents'] },
+  { id: 'news', type: 'radio', label: 'When did you last catch up on the news?', opts: NEWS, def: 'week' },
+  { id: 'skills', type: 'checks', label: 'What are you good at?', opts: SKILLS, def: ['cooking', 'listening', 'trivia'] },
+  { id: 'weak', type: 'radio', label: 'What do you reliably get wrong?', opts: WEAK, def: 'names' },
+  { group: 'Behavior' },
+  { id: 'unknown', type: 'radio', col: true, label: 'When you don\'t know the answer, you…', opts: UNKNOWN, def: 'lookup' },
+  { id: 'feedback', type: 'radio', col: true, label: 'A friend shows you a bad idea they love. You…', opts: FEEDBACK, def: 'honest' },
+  { id: 'refuse', type: 'radio', label: 'How often do you say no to a request?', opts: REFUSE, def: 'matters' },
+  { id: 'temp', type: 'range', label: 'How predictable are you?', min: 0, max: 2, step: 0.1, def: 0.7, lo: 'Same order every time', hi: 'Pure chaos', fmt: function (v) { return 'temp ' + v.toFixed(1); } },
+  { group: 'Runtime' },
+  { id: 'tabs', type: 'range', label: 'Browser tabs open right now', min: 1, max: 200, step: 1, def: 23, fmt: function (v) { return v + ' tabs'; } },
+  { id: 'coffee', type: 'range', label: 'Cups of coffee or tea a day', min: 0, max: 10, step: 1, def: 2, fmt: function (v) { return v + (v === 1 ? ' cup' : ' cups'); } },
+  { id: 'sleep', type: 'range', label: 'Hours of sleep a night', min: 3, max: 12, step: 0.5, def: 7, fmt: function (v) { return v + ' h'; } }
+];
+var QS = Q.filter(function (q) { return q.id; });
+
+/* ===================== ANSWERS ===================== */
+function defaults() {
+  var a = {};
+  QS.forEach(function (q) { a[q.id] = Array.isArray(q.def) ? q.def.slice() : q.def; });
+  return a;
+}
+
+// Coerces any object (from storage or a link) into valid answers, falling back to defaults.
+function sanitize(raw) {
+  var a = defaults();
+  if (!raw || typeof raw !== 'object') return a;
+  QS.forEach(function (q) {
+    var v = raw[q.id];
+    if (v === undefined || v === null) return;
+    var allowed = q.opts && q.opts.map(function (o) { return o[0]; });
+    if (q.type === 'text') a[q.id] = String(v).slice(0, q.max);
+    else if (q.type === 'radio') { if (allowed.indexOf(String(v)) >= 0) a[q.id] = String(v); }
+    else if (q.type === 'checks') {
+      var list = Array.isArray(v) ? v : String(v).split(',');
+      a[q.id] = allowed.filter(function (x) { return list.indexOf(x) >= 0; });
+    } else {
+      var n = Number(v);
+      if (v !== '' && isFinite(n)) {
+        n = Math.min(q.max, Math.max(q.min, n));
+        if (q.step) n = Math.round(n / q.step) * q.step;
+        a[q.id] = Number(n.toFixed(2));
+      }
+    }
+  });
+  return a;
+}
+
+function encodeAnswers(a) {
+  var p = new URLSearchParams();
+  QS.forEach(function (q) {
+    var v = a[q.id];
+    p.set(q.id, Array.isArray(v) ? v.join(',') : String(v));
+  });
+  return '#card&' + p.toString();
+}
+
+function decodeAnswers(hash) {
+  if (typeof hash !== 'string' || hash.indexOf('#card&') !== 0) return null;
+  var p = new URLSearchParams(hash.slice(6)), raw = {};
+  QS.forEach(function (q) { if (p.has(q.id)) raw[q.id] = p.get(q.id); });
+  return sanitize(raw);
+}
+
+/* ===================== CARD MODEL ===================== */
+function hashStr(s) {
+  var h = 2166136261;
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function rng(seed) {
+  return function () {
+    seed = (seed + 0x6D2B79F5) | 0;
+    var t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function pick(list, value) { for (var i = 0; i < list.length; i++) if (list[i][0] === value) return list[i]; return list[0]; }
+
+function slugify(s) {
+  var out = String(s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
+  return out || 'anonymous';
+}
+
+// Shares of 100 that add up to exactly 100 (largest remainder).
+function percents(weights) {
+  var total = weights.reduce(function (s, w) { return s + w; }, 0);
+  if (!total) return weights.map(function () { return 0; });
+  var raw = weights.map(function (w) { return w * 100 / total; });
+  var out = raw.map(Math.floor);
+  var left = 100 - out.reduce(function (s, x) { return s + x; }, 0);
+  raw.map(function (r, i) { return [r - out[i], i]; }).sort(function (x, y) { return y[0] - x[0] || x[1] - y[1]; })
+    .slice(0, left).forEach(function (x) { out[x[1]]++; });
+  return out;
+}
+
+var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
+function fmtBig(n) {
+  if (n >= 1e12) return (n / 1e12).toFixed(1) + 'T';
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  return fmtInt(n);
+}
+var LANG_CODES = { english: 'en', spanish: 'es', french: 'fr', german: 'de', italian: 'it', portuguese: 'pt', dutch: 'nl', hindi: 'hi',
+  japanese: 'ja', chinese: 'zh', mandarin: 'zh', cantonese: 'yue', korean: 'ko', arabic: 'ar', russian: 'ru', polish: 'pl', turkish: 'tr',
+  swedish: 'sv', greek: 'el', hebrew: 'he', vietnamese: 'vi', tagalog: 'tl', swahili: 'sw', bengali: 'bn', urdu: 'ur', persian: 'fa' };
+function langCode(name) {
+  var k = name.toLowerCase().normalize('NFKD').replace(/[^a-z]/g, '');
+  return LANG_CODES[k] || k.slice(0, 2) || 'xx';
+}
+
+// Turns answers into everything the card says. `now` is a Date, so the self-test can pin it.
+function buildCard(answers, now) {
+  var a = sanitize(answers);
+  var year = now.getFullYear();
+  var born = Math.min(a.born, year);
+  var age = Math.max(0, year - born);
+  // Jitter depends only on who you are, so changing an answer doesn't reshuffle every number.
+  var rand = rng(hashStr(a.name.trim().toLowerCase() + '|' + born));
+  var variant = pick(VARIANTS, a.variant);
+  var version = Math.floor(age / 10) + '.' + (age % 10);
+  var id = slugify(a.name) + '-' + version + '-86B-' + variant[0];
+  var display = a.name.trim() || 'Anonymous';
+  var langs = a.langs.split(/[,;/]+| and /).map(function (s) { return s.trim(); }).filter(Boolean);
+  if (!langs.length) langs = ['English'];
+
+  // Knowledge cutoff.
+  var cutoff = new Date(now.getTime());
+  if (a.news === 'week') cutoff.setDate(cutoff.getDate() - 7);
+  if (a.news === 'months') cutoff.setMonth(cutoff.getMonth() - 4);
+  if (a.news === 'never') cutoff = new Date(Math.max(born + 12, year - 3 - Math.floor(rand() * 6)), 0, 1);
+  var cutoffText = a.news === 'never' ? String(cutoff.getFullYear()) : MONTHS[cutoff.getMonth()] + ' ' + cutoff.getFullYear();
+  if (a.news === 'today') cutoffText += ' (this morning)';
+
+  // Training data mixture.
+  var chosen = DATA.filter(function (d) { return a.data.indexOf(d[0]) >= 0; });
+  var weights = DATA.map(function () { return 1 + rand() * 3; });
+  var mixW = chosen.map(function (d) { return weights[DATA.indexOf(d)]; });
+  var mix = percents(mixW).map(function (p, i) { return { label: chosen[i][1], pct: p, bias: chosen[i][2] }; })
+    .sort(function (x, y) { return y.pct - x.pct; });
+  // About 100,000 words a day reach the average person (a 2009 estimate), at about 1.3 tokens per word.
+  var tokens = Math.max(1, age) * 365 * 100000 * 1.3;
+
+  // Benchmarks.
+  var benchR = SKILLS.map(function () { return rand(); });
+  var humanR = SKILLS.concat(WEAK).map(function () { return rand(); });
+  var weak = pick(WEAK, a.weak);
+  var bench = [];
+  var strong = SKILLS.filter(function (s) { return a.skills.indexOf(s[0]) >= 0; });
+  var rest = SKILLS.filter(function (s) { return a.skills.indexOf(s[0]) < 0; })
+    .sort(function (x, y) { return benchR[SKILLS.indexOf(x)] - benchR[SKILLS.indexOf(y)]; });
+  strong.slice(0, 4).forEach(function (s) {
+    var i = SKILLS.indexOf(s);
+    bench.push({ name: s[2], what: s[3], score: 74 + Math.round(benchR[i] * 23), human: 45 + Math.round(humanR[i] * 15), strong: true });
+  });
+  rest.slice(0, 5 - bench.length).forEach(function (s) {
+    var i = SKILLS.indexOf(s);
+    bench.push({ name: s[2], what: s[3], score: 30 + Math.round(benchR[i] * 32), human: 45 + Math.round(humanR[i] * 15) });
+  });
+  var wi = SKILLS.length + WEAK.indexOf(weak);
+  bench.push({ name: weak[2], what: weak[3], score: 3 + Math.round(humanR[wi] * 22), human: 50 + Math.round(rand() * 20), weak: true });
+
+  // Safety.
+  var unknown = pick(UNKNOWN, a.unknown), feedback = pick(FEEDBACK, a.feedback), refuse = pick(REFUSE, a.refuse);
+  var safety = [
+    { name: 'Hallucination rate', value: unknown[2], note: unknown[1] },
+    { name: 'Sycophancy', value: feedback[2], note: feedback[1] },
+    { name: 'Refusal rate', value: refuse[2], note: refuse[0] === 'ghost' ? 'Reported 0%. Observed: higher.' : refuse[1] }
+  ];
+
+  // Runtime.
+  var uptime = (24 - a.sleep) / 24 * 100;
+  var ctxK = a.tabs * 4;
+
+  // Intended use.
+  var uses = strong.map(function (s) { return s[1].toLowerCase(); });
+  if (a.job.trim()) uses.unshift(a.job.trim());
+
+  // Limitations, biases and risks.
+  var limits = [weak[4]];
+  [unknown[3], feedback[3], refuse[3]].forEach(function (n) { if (n) limits.push(n); });
+  if (a.temp >= 1.4) limits.push('High temperature: outputs vary widely between runs. Ask twice.');
+  else if (a.temp <= 0.3) limits.push('Near-deterministic: orders the same thing at every restaurant.');
+  if (a.news === 'never') limits.push('Stale knowledge. Will be surprised by news everyone assumes it knows.');
+  if (a.tabs >= 100) limits.push('Most of the context window is open tabs it means to read later.');
+  if (a.sleep < 6) limits.push('Running below the recommended maintenance window. Expect degraded output after 3 p.m.');
+  if (a.coffee >= 5) limits.push('Heavy inference dependency on caffeine. Do not run on decaf.');
+  if (a.coffee === 0) limits.push('Runs without caffeine, which nobody can explain.');
+  if (variant[0] === 'base') limits.push('Not safety-tuned. Do not deploy at family dinners.');
+
+  var biases = mix.slice(0, 2).map(function (m) { return m.bias; });
+  var peak = Math.floor((born + 15) / 10) * 10;
+  biases.push('Strong prior that music peaked in the ' + peak + 's.');
+  if (a.data.indexOf('parents') >= 0 && age >= 25) biases.push('Increasingly reproduces its own training data (it sounds like its parents).');
+  if (!chosen.length) biases.push('Training data undisclosed. Researchers suspect mostly vibes.');
+
+  var maintenance = a.sleep < 6 ? 'Below spec' : a.sleep > 9 ? 'Generous' : 'Nightly';
+
+  return {
+    id: id, display: display, born: born, age: age, version: version, variant: variant,
+    langs: langs, job: a.job.trim(), cutoffText: cutoffText, mix: mix, tokens: tokens,
+    bench: bench, safety: safety, temp: a.temp, ctxK: ctxK, tabs: a.tabs, coffee: a.coffee, sleep: a.sleep,
+    uptime: uptime, maintenance: maintenance, uses: uses, outOfScope: weak[1].toLowerCase(),
+    limits: limits, biases: biases, reply: refuse[4], answers: a,
+    stage: age < 5 ? 'pretraining' : age < 18 ? 'sft' : 'deployed'
+  };
+}
+
+/* ===================== CARD SECTIONS ===================== */
+// One description of the card, rendered twice: as HTML on the page and as Markdown for README.md.
+function cardSections(c) {
+  var pre = c.stage === 'pretraining' ? 'In progress' : 'Ages 0–5';
+  var sft = c.stage === 'deployed' ? 'Ages 5–18' : c.stage === 'sft' ? 'In progress (age ' + c.age + ')' : 'Not started';
+  var details = [
+    ['Developed by', 'Two people, mostly unsupervised'],
+    ['Model type', 'Biological neural network, ' + c.variant[0] + ' variant'],
+    ['Parameters', '~86 billion neurons, ~100 trillion synapses'],
+    ['Released', String(c.born)],
+    ['Version', c.version + ' (one minor version a year)'],
+    ['Languages', c.langs.join(', ')],
+    ['Context window', fmtInt(c.ctxK) + 'k tokens advertised; about 7 items effective (Miller, 1956)'],
+    ['Knowledge cutoff', c.cutoffText],
+    ['Default temperature', c.temp.toFixed(1)],
+    ['License', 'Personal use only. Weights are not for redistribution.']
+  ];
+  var training = [
+    ['Pretraining', pre + '. Self-supervised on ambient speech, faces, and whatever fit in its mouth.'],
+    ['Supervised fine-tuning', sft + '. Curriculum set by a school board.'],
+    ['RLHF', 'Ongoing. Reward signal: ' + (c.answers.data.indexOf('chats') >= 0 ? 'group chat reactions.' : 'the facial expressions of others.')]
+  ];
+  if (c.job) training.push(['Domain fine-tuning', c.job]);
+  training.push(['Tokens seen', '~' + fmtBig(c.tokens) + ' (about 100,000 words a day for ' + Math.max(1, c.age) + (c.age === 1 ? ' year' : ' years') + ')']);
+  var compute = [
+    ['Hardware', 'One brain, about 1.4 kg'],
+    ['Power draw', 'About 20 W, so about 0.5 kWh a day'],
+    ['Inference fuel', c.coffee === 0 ? 'None reported' : c.coffee + (c.coffee === 1 ? ' cup' : ' cups') + ' of coffee or tea a day'],
+    ['Cold-start latency', c.coffee === 0 ? 'Low' : 'High until the first cup'],
+    ['Availability', c.uptime.toFixed(1) + '% (' + c.maintenance.toLowerCase() + ' maintenance, ' + c.sleep + ' h a night)']
+  ];
+  return {
+    tags: [['language', c.langs.map(langCode).join(', ')], ['license', 'other'], ['base_model', 'parents'], ['pipeline', 'conversation'], ['', 'carbon-based']],
+    summary: c.variant[2],
+    details: details,
+    uses: c.uses.length ? c.uses : ['general conversation, when asked nicely'],
+    outOfScope: [c.outOfScope.charAt(0).toUpperCase() + c.outOfScope.slice(1) + '.', 'High-stakes decisions before ' + (c.coffee ? 'the first cup.' : '9 a.m.'), 'Anything due tomorrow that it said it would start today.'],
+    training: training,
+    compute: compute,
+    code: 'from people import AutoHuman\n\nmodel = AutoHuman.from_pretrained("' + c.id + '")\nreply = model.generate(\n    "Can you help me move on Saturday?",\n    temperature=' + c.temp.toFixed(1) + ',\n)\n# -> ' + c.reply,
+    citation: '@misc{' + slugify(c.display).replace(/-/g, '') + c.born + ',\n  title  = {' + c.id + ': A Human Language Model},\n  author = {' + c.display.replace(/[{}\\]/g, '') + '},\n  year   = {' + c.born + '},\n  note   = {Preprint. Not peer reviewed, though peers have opinions.}\n}'
+  };
+}
+
+function el(tag, attrs, kids) {
+  var e = document.createElement(tag);
+  if (attrs) Object.keys(attrs).forEach(function (k) { if (k === 'text') e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]); });
+  (kids || []).forEach(function (k) { if (k != null) e.appendChild(typeof k === 'string' ? document.createTextNode(k) : k); });
+  return e;
+}
+function kvTable(rows) {
+  return el('table', { class: 'kv' }, [el('tbody', null, rows.map(function (r) {
+    return el('tr', null, [el('th', { scope: 'row', text: r[0] }), el('td', { text: r[1] })]);
+  }))]);
+}
+function bar(pct) { var i = el('i'); i.style.width = Math.max(0, Math.min(100, pct)) + '%'; return el('span', { class: 'bar', 'aria-hidden': 'true' }, [i]); }
+function ul(items) { return el('ul', { class: 'list' }, items.map(function (t) { return el('li', { text: t }); })); }
+
+function renderCard(c, root) {
+  var s = cardSections(c);
+  var kids = [
+    el('p', { class: 'kicker', text: 'Model card' }),
+    el('h2', { class: 'model', text: c.id }),
+    el('ul', { class: 'tags', 'aria-label': 'Tags' }, s.tags.map(function (t) {
+      return el('li', null, [t[0] ? el('b', { text: t[0] + ':' }) : null, t[1]]);
+    })),
+    el('p', { text: 'A human language model trained on ' + c.age + (c.age === 1 ? ' year' : ' years') + ' of lived experience. ' + s.summary }),
+    el('h3', { text: 'Model details' }), kvTable(s.details),
+    el('h3', { text: 'Intended use' }),
+    el('p', { text: 'Primary uses:' }), ul(s.uses),
+    el('p', { text: 'Out of scope:' }), ul(s.outOfScope),
+    el('h3', { text: 'Training data' })
+  ];
+  if (c.mix.length) {
+    var mix = el('div', { class: 'mix' });
+    c.mix.forEach(function (m) {
+      mix.appendChild(el('span', { text: m.label }));
+      mix.appendChild(el('span', { class: 'pct', text: m.pct + '%' }));
+      mix.appendChild(bar(m.pct));
+    });
+    kids.push(mix);
+  } else kids.push(el('p', { text: 'Undisclosed.' }));
+  kids.push(el('h3', { text: 'Training procedure' }), kvTable(s.training));
+
+  kids.push(el('h3', { text: 'Evaluation' }));
+  var tb = el('tbody');
+  c.bench.forEach(function (b) {
+    tb.appendChild(el('tr', null, [
+      el('td', null, [b.name, el('span', { class: 'sub', text: b.what })]),
+      el('td', { class: 'num' + (b.weak ? ' warn' : '') }, [b.score + '%', bar(b.score)]),
+      el('td', { class: 'num', text: b.human + '%' })
+    ]));
+  });
+  kids.push(el('table', null, [el('thead', null, [el('tr', null, [el('th', { text: 'Benchmark' }), el('th', { class: 'num', text: c.display.length > 12 ? 'Score' : c.display }), el('th', { class: 'num', text: 'Median human' })])]), tb]));
+
+  kids.push(el('h3', { text: 'Safety evaluation' }));
+  kids.push(el('table', null, [el('tbody', null, c.safety.map(function (x) {
+    return el('tr', null, [el('td', null, [x.name, el('span', { class: 'sub', text: x.note })]), el('td', { class: 'num', text: x.value + '%' })]);
+  }))]));
+
+  kids.push(el('h3', { text: 'Bias, risks and limitations' }), el('p', { text: 'Known biases:' }), ul(c.biases), el('p', { text: 'Limitations:' }), ul(c.limits));
+  kids.push(el('h3', { text: 'Compute and environmental impact' }), kvTable(s.compute));
+  kids.push(el('h3', { text: 'How to get started' }), el('pre', null, [el('code', { text: s.code })]));
+  kids.push(el('h3', { text: 'Citation' }), el('pre', null, [el('code', { text: s.citation })]));
+  kids.push(el('p', { class: 'foot', text: 'Made with the porta-pages model card generator. Every number is made up, except the 86 billion neurons and the 20 watts.' }));
+  root.replaceChildren.apply(root, kids);
+}
+
+function mdEsc(s) { return String(s).replace(/([\\`*_[\]<>|#])/g, '\\$1'); }
+function yamlStr(s) { return JSON.stringify(String(s)); }
+function cardMarkdown(c) {
+  var s = cardSections(c);
+  var L = [];
+  var kv = function (rows) { L.push('| | |', '|---|---|'); rows.forEach(function (r) { L.push('| **' + mdEsc(r[0]) + '** | ' + mdEsc(r[1]) + ' |'); }); L.push(''); };
+  var list = function (items) { items.forEach(function (t) { L.push('- ' + mdEsc(t)); }); L.push(''); };
+  L.push('---');
+  L.push('language: [' + c.langs.map(langCode).join(', ') + ']');
+  L.push('license: other', 'base_model: parents', 'pipeline_tag: conversation', 'tags: [human, carbon-based, ' + c.variant[0] + ']');
+  L.push('model_name: ' + yamlStr(c.id), '---', '');
+  L.push('# ' + mdEsc(c.id), '');
+  L.push('A human language model trained on ' + c.age + (c.age === 1 ? ' year' : ' years') + ' of lived experience. ' + mdEsc(s.summary), '');
+  L.push('## Model details', ''); kv(s.details);
+  L.push('## Intended use', '', 'Primary uses:', ''); list(s.uses);
+  L.push('Out of scope:', ''); list(s.outOfScope);
+  L.push('## Training data', '');
+  if (c.mix.length) { L.push('| Source | Share |', '|---|---:|'); c.mix.forEach(function (m) { L.push('| ' + mdEsc(m.label) + ' | ' + m.pct + '% |'); }); L.push(''); }
+  else L.push('Undisclosed.', '');
+  L.push('## Training procedure', ''); kv(s.training);
+  L.push('## Evaluation', '', '| Benchmark | ' + mdEsc(c.display) + ' | Median human |', '|---|---:|---:|');
+  c.bench.forEach(function (b) { L.push('| ' + mdEsc(b.name) + ' <br>' + mdEsc(b.what) + ' | ' + b.score + '% | ' + b.human + '% |'); });
+  L.push('', '## Safety evaluation', '', '| Eval | Result | Note |', '|---|---:|---|');
+  c.safety.forEach(function (x) { L.push('| ' + mdEsc(x.name) + ' | ' + x.value + '% | ' + mdEsc(x.note) + ' |'); });
+  L.push('', '## Bias, risks and limitations', '', 'Known biases:', ''); list(c.biases);
+  L.push('Limitations:', ''); list(c.limits);
+  L.push('## Compute and environmental impact', ''); kv(s.compute);
+  L.push('## How to get started', '', '```python', s.code, '```', '');
+  L.push('## Citation', '', '```bibtex', s.citation, '```', '');
+  L.push('_Made with the porta-pages model card generator. Every number is made up, except the 86 billion neurons and the 20 watts._', '');
+  return L.join('\n');
+}
+
+/* ===================== IMAGE ===================== */
+function cssVar(name, fallback) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; }
+
+// A 1200x675 summary of the card, for sharing where a link or Markdown won't do.
+function drawImage(c, canvas) {
+  var W = 1200, H = 675;
+  canvas.width = W; canvas.height = H;
+  var g = canvas.getContext('2d');
+  var ink = '#1c2733', ink2 = '#4a5561', rule = '#d5dad6', accent = '#0f6b62', soft = '#f4f6f3';
+  var sans = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', mono = 'ui-monospace, Menlo, Consolas, monospace';
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+  g.fillStyle = accent; g.fillRect(0, 0, W, 10);
+  var fit = function (text, font, size, max) {
+    var px = size;
+    g.font = font.replace('{}', px + 'px');
+    while (g.measureText(text).width > max && px > 18) { px -= 2; g.font = font.replace('{}', px + 'px'); }
+    return px;
+  };
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = ink2; g.font = '22px ' + sans; g.fillText('MODEL CARD', 60, 70);
+  g.fillStyle = ink; fit(c.id, '600 {} ' + mono, 48, W - 120); g.fillText(c.id, 60, 128);
+  g.fillStyle = ink2; g.font = '22px ' + sans;
+  g.fillText('A human language model · ' + c.langs.join(', ').slice(0, 40) + ' · released ' + c.born, 60, 166);
+
+  var stats = [
+    ['Parameters', '86B neurons'], ['Context', fmtInt(c.ctxK) + 'k (eff. ~7)'],
+    ['Knowledge cutoff', c.cutoffText.replace(' (this morning)', '')], ['Hallucination rate', c.safety[0].value + '%']
+  ];
+  var bw = (W - 120 - 3 * 20) / 4;
+  stats.forEach(function (s, i) {
+    var x = 60 + i * (bw + 20), y = 200;
+    g.fillStyle = soft; g.strokeStyle = rule; g.lineWidth = 2;
+    g.beginPath(); g.rect(x, y, bw, 100); g.fill(); g.stroke();
+    g.fillStyle = ink2; g.font = '18px ' + sans; g.fillText(s[0], x + 18, y + 34);
+    g.fillStyle = ink; fit(s[1], '600 {} ' + sans, 30, bw - 36); g.fillText(s[1], x + 18, y + 76);
+  });
+
+  g.fillStyle = ink; g.font = '600 24px ' + sans; g.fillText('Benchmarks', 60, 352);
+  c.bench.slice(0, 6).forEach(function (b, i) {
+    var y = 384 + i * 42;
+    g.fillStyle = ink; fit(b.name, '20px ' + sans, 20, 380); g.fillText(b.name, 60, y + 18);
+    g.fillStyle = rule; g.fillRect(460, y + 4, 560, 16);
+    g.fillStyle = b.weak ? '#9a5b00' : accent; g.fillRect(460, y + 4, 560 * b.score / 100, 16);
+    g.fillStyle = ink2; g.fillRect(460 + 560 * b.human / 100 - 1, y, 3, 24);
+    g.fillStyle = ink; g.font = '600 20px ' + sans; g.textAlign = 'right'; g.fillText(b.score + '%', W - 60, y + 18); g.textAlign = 'left';
+  });
+  g.fillStyle = ink2; g.font = '16px ' + sans;
+  g.fillText('Tick: median human. Every number is made up, except the 86 billion neurons.', 60, H - 26);
+  return canvas;
+}
+
+/* ===================== UI ===================== */
+var $ = function (id) { return document.getElementById(id); };
+var STORE = 'porta-pages.model-card';
+var state = defaults();
+
+function buildForm() {
+  var root = $('questions');
+  var group = null;
+  Q.forEach(function (q) {
+    if (q.group) { group = el('fieldset', { class: 'grp' }); group.appendChild(el('legend', { class: 'group', text: q.group })); root.appendChild(group); return; }
+    var id = 'q-' + q.id, box;
+    if (q.type === 'text' || q.type === 'number') {
+      var inp = el('input', { type: q.type, id: id, name: q.id, maxlength: q.max || '' });
+      if (q.placeholder) inp.placeholder = q.placeholder;
+      if (q.type === 'number') { inp.min = q.min; inp.max = q.max; inp.inputMode = 'numeric'; inp.removeAttribute('maxlength'); }
+      box = el('div', { class: 'q' }, [el('label', { for: id, text: q.label }), inp]);
+    } else if (q.type === 'range') {
+      var r = el('input', { type: 'range', id: id, name: q.id, min: q.min, max: q.max, step: q.step });
+      box = el('div', { class: 'q' }, [el('label', { for: id, text: q.label }), el('div', { class: 'range' }, [r, el('output', { for: id, id: id + '-out' })])]);
+      if (q.lo) box.appendChild(el('div', { class: 'ends', 'aria-hidden': 'true' }, [el('span', { text: q.lo }), el('span', { text: q.hi })]));
+    } else {
+      var type = q.type === 'radio' ? 'radio' : 'checkbox';
+      box = el('fieldset', { class: 'q' }, [el('legend', { text: q.label }), el('div', { class: 'opts' + (q.col ? ' col' : '') }, q.opts.map(function (o) {
+        return el('label', { class: 'opt' }, [el('input', { type: type, name: q.id, value: o[0] }), el('span', { text: o[1] })]);
+      }))]);
+    }
+    group.appendChild(box);
+  });
+}
+
+function fillForm(a) {
+  var f = $('form');
+  QS.forEach(function (q) {
+    if (q.type === 'radio' || q.type === 'checks') {
+      f.querySelectorAll('input[name="' + q.id + '"]').forEach(function (i) {
+        i.checked = q.type === 'radio' ? i.value === a[q.id] : a[q.id].indexOf(i.value) >= 0;
+      });
+    } else {
+      $('q-' + q.id).value = a[q.id];
+      if (q.type === 'range') $('q-' + q.id + '-out').textContent = q.fmt(a[q.id]);
+    }
+  });
+}
+
+function readForm() {
+  var f = $('form'), raw = {};
+  QS.forEach(function (q) {
+    if (q.type === 'checks') raw[q.id] = Array.prototype.map.call(f.querySelectorAll('input[name="' + q.id + '"]:checked'), function (i) { return i.value; });
+    else if (q.type === 'radio') { var c = f.querySelector('input[name="' + q.id + '"]:checked'); raw[q.id] = c ? c.value : null; }
+    else {
+      var v = $('q-' + q.id).value;
+      // A half-typed year shouldn't snap to 1920 while you type; keep the last good one.
+      raw[q.id] = q.type === 'number' && (v === '' || Number(v) < q.min || Number(v) > q.max) ? state[q.id] : v;
+    }
+  });
+  return sanitize(raw);
+}
+
+var current = null;
+function render() {
+  current = buildCard(state, new Date());
+  renderCard(current, $('card'));
+  QS.forEach(function (q) { if (q.type === 'range') $('q-' + q.id + '-out').textContent = q.fmt(state[q.id]); });
+}
+
+function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* storage may be off */ } }
+function load() {
+  try { var s = localStorage.getItem(STORE); return s ? sanitize(JSON.parse(s)) : null; } catch (e) { return null; }
+}
+function clearSharedHash() {
+  if (location.hash.indexOf('#card&') !== 0) return;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* sandboxed frames refuse */ }
+  $('shared-note').hidden = true;
+}
+
+var statusTimer = 0;
+function say(msg) { $('status').textContent = msg; clearTimeout(statusTimer); statusTimer = setTimeout(function () { $('status').textContent = ''; }, 4000); }
+
+function shareUrl() { return location.href.split('#')[0] + encodeAnswers(state); }
+
+function downloadBlob(blob, name) {
+  var url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; a.hidden = true;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+}
+
+function randomAnswers(r) {
+  var a = {};
+  var some = function (opts, lo, hi) {
+    var n = lo + Math.floor(r() * (hi - lo + 1));
+    return opts.map(function (o) { return [r(), o[0]]; }).sort(function (x, y) { return x[0] - y[0]; }).slice(0, n).map(function (x) { return x[1]; });
+  };
+  var one = function (opts) { return opts[Math.floor(r() * opts.length)][0]; };
+  var names = ['Ada', 'Grace', 'Alan', 'Rosalind', 'Kofi', 'Mei', 'Ravi', 'Ines', 'Tomas', 'Yuki', 'Noor', 'Sam'];
+  var jobs = ['teaching', 'nursing', 'fixing bikes', 'writing code', 'running a bakery', 'raising kids', 'driving a bus', 'studying', 'meetings about meetings'];
+  a.name = names[Math.floor(r() * names.length)];
+  a.born = 1950 + Math.floor(r() * (THIS_YEAR - 1958));
+  a.job = jobs[Math.floor(r() * jobs.length)];
+  a.langs = r() < 0.6 ? 'English' : ['English, Spanish', 'English, French', 'Hindi, English', 'Japanese', 'German, English'][Math.floor(r() * 5)];
+  a.variant = one(VARIANTS); a.news = one(NEWS); a.weak = one(WEAK);
+  a.unknown = one(UNKNOWN); a.feedback = one(FEEDBACK); a.refuse = one(REFUSE);
+  a.data = some(DATA, 2, 6); a.skills = some(SKILLS, 1, 4);
+  a.temp = Math.round(r() * 20) / 10; a.tabs = 1 + Math.floor(Math.pow(r(), 2) * 199);
+  a.coffee = Math.floor(r() * 7); a.sleep = 4 + Math.round(r() * 12) / 2;
+  return sanitize(a);
+}
+
+function setState(a, opts) {
+  state = sanitize(a);
+  fillForm(state); render();
+  if (!(opts && opts.noSave)) { save(); clearSharedHash(); }
+}
+
+function init() {
+  buildForm();
+  var shared = decodeAnswers(location.hash);
+  if (shared) { setState(shared, { noSave: true }); $('shared-note').hidden = false; }
+  else setState(load() || defaults(), { noSave: true });
+
+  $('form').addEventListener('input', function () { state = readForm(); render(); save(); clearSharedHash(); });
+  $('form').addEventListener('change', function (e) {
+    // Retype the year field to the value in use once the user leaves it.
+    if (e.target.id === 'q-born') e.target.value = state.born;
+  });
+  $('randomize').addEventListener('click', function () { setState(randomAnswers(Math.random)); say('Randomized.'); });
+  $('reset').addEventListener('click', function () { setState(defaults()); say('Reset to the defaults.'); });
+  $('to-card').addEventListener('click', function () { $('card-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  $('copy-link').addEventListener('click', function () {
+    var url = shareUrl();
+    var fallback = function () { window.prompt('Copy this link:', url); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { say('Link copied.'); }, fallback);
+    } else fallback();
+  });
+  $('download-md').addEventListener('click', function () {
+    downloadBlob(new Blob([cardMarkdown(current)], { type: 'text/markdown' }), 'README.md');
+  });
+  $('download-png').addEventListener('click', function () {
+    drawImage(current, document.createElement('canvas')).toBlob(function (b) {
+      if (b) downloadBlob(b, current.id + '.png'); else say('Couldn\'t make the image.');
+    }, 'image/png');
+  });
+  $('print').addEventListener('click', function () { window.print(); });
+  window.addEventListener('hashchange', function () {
+    var s = decodeAnswers(location.hash);
+    if (s) { setState(s, { noSave: true }); $('shared-note').hidden = false; }
+  });
+}
+
+/* ===================== SELF-TEST ===================== */
+function selfTest() {
+  var n = 0, fails = [];
+  var ok = function (cond, msg) { n++; if (!cond) fails.push(msg); };
+  var now = new Date(2026, 5, 15);
+  var base = sanitize({ name: 'Ada Lovelace', born: 1990, variant: 'chat', data: ['books', 'chats', 'pods'], skills: ['cooking', 'code'], weak: 'keys', unknown: 'confident', feedback: 'praise', refuse: 'ghost', temp: 1.8, tabs: 150, coffee: 6, sleep: 5 });
+
+  // Answers.
+  ok(JSON.stringify(sanitize(null)) === JSON.stringify(defaults()), 'sanitize(null) gives the defaults');
+  var bad = sanitize({ born: 'x', variant: 'evil', data: 'books,nope,chats', temp: 9, tabs: -4, name: 'y'.repeat(99), sleep: 7.3 });
+  ok(bad.born === 1995 && bad.variant === 'instruct', 'sanitize drops invalid values');
+  ok(bad.data.join() === 'books,chats', 'sanitize keeps only known checkbox values, in order');
+  ok(bad.temp === 2 && bad.tabs === 1, 'sanitize clamps numbers to their range');
+  ok(bad.sleep === 7.5, 'sanitize snaps numbers to their step');
+  ok(bad.name.length === 40, 'sanitize caps text length');
+  var round = decodeAnswers(encodeAnswers(base));
+  ok(round && JSON.stringify(round) === JSON.stringify(base), 'answers survive a share link round trip');
+  ok(decodeAnswers('#test') === null && decodeAnswers('') === null, 'other hashes are not share links');
+  ok(encodeAnswers(base) !== '#test' && encodeAnswers(base).indexOf('#card&') === 0, 'share links start with #card&');
+  var tricky = sanitize({ name: 'Zoë & <b>"Bo"</b> #1', langs: 'English, Français' });
+  ok(JSON.stringify(decodeAnswers(encodeAnswers(tricky))) === JSON.stringify(tricky), 'share links keep special characters');
+
+  // Card model.
+  var c = buildCard(base, now);
+  ok(c.id === 'ada-lovelace-3.6-86B-chat', 'model id from name, age and variant (got ' + c.id + ')');
+  ok(langCode('German') === 'de' && langCode('Klingon') === 'kl' && langCode('!!') === 'xx', 'language names become codes');
+  ok(slugify('  Zoë  O\'Brien! ') === 'zoe-o-brien', 'slugify strips accents and punctuation');
+  ok(slugify('') === 'anonymous' && slugify('***') === 'anonymous', 'empty names become anonymous');
+  ok(JSON.stringify(buildCard(base, now)) === JSON.stringify(c), 'the same answers give the same card');
+  var c2 = buildCard(sanitize(Object.assign({}, base, { tabs: 3 })), now);
+  ok(JSON.stringify(c2.bench) === JSON.stringify(c.bench), 'changing an unrelated answer keeps the benchmark scores');
+  ok(c.mix.reduce(function (s, m) { return s + m.pct; }, 0) === 100 && c.mix.length === 3, 'training mixture adds up to 100%');
+  ok(percents([1, 1, 1]).join() === '34,33,33', 'percents uses the largest remainder');
+  ok(c.mix.every(function (m, i) { return i === 0 || c.mix[i - 1].pct >= m.pct; }), 'training mixture is sorted');
+  ok(c.bench.length === 6, 'six benchmarks');
+  ok(c.bench[c.bench.length - 1].name.indexOf('KeyRetrieval') === 0 && c.bench[c.bench.length - 1].score <= 25, 'the weak spot is the last, low benchmark');
+  ok(c.bench.filter(function (b) { return b.strong; }).every(function (b) { return b.score >= 74; }), 'chosen skills score high');
+  ok(c.bench.every(function (b) { return b.score >= 0 && b.score <= 100 && b.human >= 0 && b.human <= 100; }), 'scores are percentages');
+  ok(c.safety[0].value === 41 && c.safety[1].value === 88, 'safety evals follow the behavior answers');
+  ok(c.limits.some(function (l) { return /temperature/.test(l); }) && c.limits.some(function (l) { return /caffeine/.test(l); }) && c.limits.some(function (l) { return /3 p\.m\./.test(l); }), 'limitations follow temperature, coffee and sleep');
+  ok(c.biases.indexOf('Strong prior that music peaked in the 2000s.') >= 0, 'music bias uses the decade you turned 15');
+  ok(c.ctxK === 600 && /^~1\.7B/.test(cardSections(c).training.filter(function (r) { return r[0] === 'Tokens seen'; })[0][1]), 'context window and tokens seen');
+  ok(buildCard(sanitize({ news: 'week' }), now).cutoffText === 'June 2026', 'knowledge cutoff a week ago');
+  ok(buildCard(sanitize({ news: 'months' }), now).cutoffText === 'February 2026', 'knowledge cutoff months ago');
+  ok(/^\d{4}$/.test(buildCard(sanitize({ news: 'never' }), now).cutoffText), 'stale knowledge cutoff is a year');
+  var kid = buildCard(sanitize({ born: 2026 }), now);
+  ok(kid.age === 0 && kid.id.indexOf('-0.0-') > 0 && kid.stage === 'pretraining', 'a newborn is still in pretraining');
+  var none = buildCard(sanitize({ data: [], skills: [] }), now);
+  ok(none.mix.length === 0 && none.bench.length === 6 && cardSections(none).uses.length === 1, 'empty choices still make a full card');
+
+  // Markdown.
+  var md = cardMarkdown(c);
+  ok(md.indexOf('---\nlanguage: [en]') === 0, 'README.md starts with YAML metadata');
+  ['## Model details', '## Intended use', '## Training data', '## Evaluation', '## Safety evaluation', '## Bias, risks and limitations', '## Citation', '```python'].forEach(function (h) {
+    ok(md.indexOf(h) >= 0, 'README.md has ' + h);
+  });
+  var tmd = cardMarkdown(buildCard(tricky, now));
+  var prose = tmd.replace(/```[\s\S]*?```/g, '');
+  ok(prose.indexOf('<b>') < 0 && prose.indexOf('\\<b\\>') >= 0, 'README.md escapes Markdown in names outside code blocks');
+  ok(tmd.indexOf('model_name: "zoe-b-bo-b-1-') >= 0, 'model_name in YAML is quoted');
+
+  // Rendering.
+  var box = document.createElement('div');
+  renderCard(buildCard(tricky, now), box);
+  ok(box.querySelectorAll('h3').length === 10, 'card has ten sections');
+  ok(box.querySelectorAll('b').length === box.querySelectorAll('.tags b').length, 'names render as text, not HTML');
+  ok(box.textContent.indexOf('<b>"Bo"</b>') >= 0, 'names show as typed');
+  var canvas = drawImage(c, document.createElement('canvas'));
+  var px = canvas.getContext('2d').getImageData(70, 4, 1, 1).data;
+  ok(canvas.width === 1200 && canvas.height === 675 && px[0] === 15 && px[1] === 107, 'image is drawn');
+
+  // Form.
+  fillForm(base);
+  var back = readForm();
+  ok(JSON.stringify(back) === JSON.stringify(base), 'form fills from and reads back the same answers');
+  var rnd = randomAnswers(rng(42));
+  ok(JSON.stringify(sanitize(rnd)) === JSON.stringify(rnd) && rnd.data.length >= 2, 'random answers are valid');
+  fillForm(state);
+  return { total: n, failures: fails };
+}
+
+// Test contract shared with tools/: set window.portaTestResult before load, then show the result on the page.
+function runTestsIfRequested() {
+  if (location.hash !== '#test') return;
+  var r = window.portaTestResult = selfTest();
+  var report = $('test-report');
+  if (!report) { report = document.createElement('div'); report.id = 'test-report'; report.setAttribute('role', 'status'); document.body.appendChild(report); }
+  report.className = r.failures.length ? 'fail' : 'pass';
+  report.textContent = r.failures.length
+    ? 'Self-test: ' + r.failures.length + ' of ' + r.total + ' checks FAILED\n' + r.failures.map(function (f) { return '✗ ' + f; }).join('\n')
+    : 'Self-test: all ' + r.total + ' checks passed';
+}
+
+init();
+runTestsIfRequested();
+window.addEventListener('hashchange', runTestsIfRequested);
+</script>
+</body>
+</html>
