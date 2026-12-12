@@ -3,9 +3,8 @@
   Mars Rover Ops
 
   An unofficial mission control for NASA's Perseverance rover in Jezero
-  crater, built from real data. This first stage has the mission clock, the
-  communication windows and the map. Driving the rover and its cameras come
-  next.
+  crater, built from real data: the mission clock, the communication
+  windows, the map, and driving the rover. Its cameras come next.
 
   The clock runs in real time. The bar at the top shows Earth time (UTC, as
   year and day of year), the sol and the mission's local solar time (LMST,
@@ -32,10 +31,24 @@
   and use the arrow keys and + and -). Point at the ground to read its
   elevation and slope.
 
-  The rover here is a sandbox copy, parked where Perseverance first woke up
-  after landing (Octavia E. Butler Landing, sol 13) and facing the way it
+  The rover here is a sandbox copy. It starts where Perseverance first woke
+  up after landing (Octavia E. Butler Landing, sol 13), facing the way it
   faced then. The real rover is many kilometres away by now; the map shows
   where.
+
+  Driving works as it does for the real rover: one drive a sol, planned
+  from where the last one ended. Press "Plan drive" and tap the map to lay
+  out waypoints (drag one to move it). Choose how the rover drives each
+  leg: BLIND is fastest but counts wheel turns, so it can't tell when the
+  wheels slip; VO (visual odometry) measures the real motion and stops if
+  the wheels slip too much; AUTONAV also steers around rocks and steep
+  ground. The plan becomes a command sequence. "Simulate" runs it over the
+  elevation model and draws the predicted path, colored by the rover's
+  tilt. "Send" queues it for the next X-band window. The rover drives at the
+  planned local time, and its reports come down on the next relay pass:
+  until they reach Earth, hours later, nobody knows how the drive went. The
+  rover drives on schedule even if the page is closed. Zoom in close to see
+  the rocks.
 
   What is real and what is modeled: the clocks, the light time and the
   positions of the Sun and Earth come from published algorithms (Mars24,
@@ -44,12 +57,15 @@
   height, inclination and local time, but not their real ephemerides, so
   pass times are typical rather than the actual ones. Data rates, relay
   latency, the rover's wake schedule and the choice of DSN antenna are
-  simple models.
+  simple models. The ground under the rover is the real elevation model,
+  but the rocks are modeled, since orbital images can't show most of the
+  ones a rover cares about. Wheel slip, driving speeds and the hazard
+  avoidance are simplified versions of the real ones.
 
-  Needs a network connection for the map and the traverse. The clock and
-  the windows work offline. The page only downloads public data and sends
-  nothing. The clock offset, map view and layer choices are kept in this
-  browser (localStorage).
+  Needs a network connection for the map, the traverse and planning
+  drives. The clock and the windows work offline. The page only downloads
+  public data and sends nothing. The clock offset, map view, layer choices,
+  drive plan and sent drives are kept in this browser (localStorage).
 
   Data: USGS Astrogeology Analysis Ready Data (CC0) of HiRISE (NASA/JPL/
   University of Arizona) and CTX (NASA/JPL/MSSS) images and elevation
@@ -66,7 +82,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://astrogeo-ard.s3.us-west-2.amazonaws.com https://trek.nasa.gov https://mars.nasa.gov; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mars Rover Ops</title>
-<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, and maps streamed from real orbital data of Jezero crater.">
+<meta name="description" content="An unofficial mission control for the Perseverance rover: the real Mars clock and light time, predicted relay passes and Deep Space Network windows, maps streamed from real orbital data of Jezero crater, and drives planned over the real terrain.">
 <style>
   :root {
     color-scheme: dark;
@@ -116,10 +132,11 @@
     flex: 1; min-height: 0; display: grid; gap: 1px; background: var(--rule);
     grid-template-columns: minmax(250px, 300px) minmax(0, 1fr) minmax(270px, 330px);
     grid-template-rows: minmax(0, max-content) minmax(100px, 1fr) 140px;
-    grid-template-areas: "rover map comms" "log map comms" "tl tl tl";
+    grid-template-areas: "rover map plan" "log map comms" "tl tl tl";
   }
   .panel { background: var(--panel); min-width: 0; min-height: 0; overflow: auto; padding: 10px 12px; }
   #rover-panel { grid-area: rover; }
+  #plan-panel { grid-area: plan; }
   #log-panel { grid-area: log; }
   #map-panel { grid-area: map; position: relative; overflow: hidden; padding: 0; background: #030507; }
   #comms-panel { grid-area: comms; }
@@ -165,6 +182,40 @@
   #log .k-sunrise, #log .k-sunset { color: var(--amber); }
   #log .k-skip { color: var(--orange); }
   #log .k-sol { color: #fff; font-weight: 600; }
+  #log .k-cmd { color: var(--amber); }
+  #log .k-evr { color: #a6e3bf; }
+  #log .k-evr-warn { color: var(--red); }
+  #log .lag { display: block; color: var(--ink-3); font: 10px/1.3 var(--mono); }
+
+  /* Drive plan */
+  button:disabled { opacity: .45; cursor: default; border-color: #2a3846; background: var(--panel-2); }
+  button.primary:not(:disabled) { border-color: #2f7a52; background: #123524; color: #c9f5dc; }
+  button[aria-pressed="true"] { border-color: var(--cyan); color: #fff; background: #12303f; }
+  .chip.plan { color: var(--amber); }
+  .chip.ready { color: var(--green); }
+  .pl-msg { margin: -4px 0 8px; font-size: 12px; color: var(--amber); }
+  .pl-msg:empty { display: none; }
+  .wps { list-style: none; margin: 0 0 8px; padding: 0; counter-reset: wp; }
+  .wps li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid #141d26; font: 11px/1.3 var(--mono); }
+  .wps li .xy { flex: 1; min-width: 0; color: var(--ink); }
+  .wps li .n { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: #1b2b36; color: #fff; font-size: 10px; }
+  .wps li button { padding: 0 6px; font-size: 12px; line-height: 18px; }
+  .wps select, .pl-set input, .pl-set select { font: 11px var(--mono); color: var(--ink); background: var(--panel-2); border: 1px solid #2a3846; border-radius: 3px; padding: 1px 3px; }
+  .pl-set { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 10px; margin: 0 0 8px; font-size: 11px; color: var(--ink-2); }
+  .pl-set input { width: 4.2em; }
+  .seq { margin: 0 0 8px; padding: 6px 8px; background: #070b10; border: 1px solid var(--rule); border-radius: 4px; font: 10px/1.5 var(--mono); color: #a6e3bf; white-space: pre; overflow-x: auto; }
+  .seq:empty { display: none; }
+  .pl-sim { margin: 0 0 8px; font-size: 11px; color: var(--ink-2); }
+  .pl-sim:empty { display: none; }
+  .pl-sim p { margin: 0 0 3px; }
+  .pl-sim .bad { color: var(--red); }
+  .pl-sim .warn { color: var(--amber); }
+  #plan-panel .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  #map.planning { cursor: crosshair; }
+  .planbar { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+    width: max-content; max-width: calc(100% - 16px); padding: 5px 8px; background: rgba(10, 16, 22, .92); border: 1px solid #2a3846; border-radius: 6px; font-size: 12px; }
+  .planbar[hidden] { display: none; }
+  .planbar span { color: var(--ink); font-family: var(--mono); font-size: 11px; }
 
   /* Map */
   #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
@@ -197,7 +248,7 @@
     .clk .sub { font-size: 10px; }
     #ops { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "main"; }
     #ops > .panel { grid-area: main; display: none; }
-    body[data-tab="map"] #map-panel, body[data-tab="rover"] #rover-panel, body[data-tab="log"] #log-panel, body[data-tab="comms"] #comms-panel { display: block; }
+    body[data-tab="map"] #map-panel, body[data-tab="plan"] #plan-panel, body[data-tab="rover"] #rover-panel, body[data-tab="log"] #log-panel, body[data-tab="comms"] #comms-panel { display: block; }
     body[data-tab="comms"] #ops { grid-template-rows: 130px minmax(0, 1fr); grid-template-areas: "tl" "main"; }
     body[data-tab="comms"] #timeline-panel { display: block; grid-area: tl; }
     #tabs { display: flex; flex: none; gap: 1px; background: var(--rule); border-top: 1px solid var(--rule); padding-bottom: env(safe-area-inset-bottom); }
@@ -229,12 +280,16 @@
   <section id="rover-panel" class="panel" aria-labelledby="rover-h">
     <h2 id="rover-h">Perseverance <span class="tag">sandbox</span> <span id="rv-chip" class="chip asleep">—</span></h2>
     <p class="state" id="rv-state"></p>
+    <p class="sub-h" id="rv-asof"></p>
     <dl class="kv">
       <dt>Site / drive</dt><dd id="rv-rmc"></dd>
       <dt>Position</dt><dd id="rv-pos"></dd>
+      <dt>Lat / lon</dt><dd id="rv-ll"></dd>
       <dt>Elevation</dt><dd id="rv-elev">—</dd>
       <dt>Heading</dt><dd id="rv-head"></dd>
-      <dt>Ground tilt</dt><dd id="rv-tilt">—</dd>
+      <dt>Tilt</dt><dd id="rv-tilt">—</dd>
+      <dt>Odometry</dt><dd id="rv-odo"></dd>
+      <dt>Last drive</dt><dd id="rv-drive"></dd>
       <dt>Sun</dt><dd id="rv-sun"></dd>
       <dt>Earth</dt><dd id="rv-earth"></dd>
       <dt>X-band HGA</dt><dd id="rv-hga"></dd>
@@ -249,12 +304,13 @@
     </div>
   </section>
   <section id="map-panel" class="panel" aria-label="Map">
-    <canvas id="map" tabindex="0" aria-label="Map of Jezero crater from orbital images. Drag to pan, scroll to zoom, or use the arrow keys and + and -."></canvas>
+    <canvas id="map" tabindex="0" aria-label="Map of Jezero crater from orbital images. Drag to pan, scroll to zoom, or use the arrow keys and + and -. While planning a drive, tap to add a waypoint, or press Enter to add one at the centre."></canvas>
     <div class="map-tools">
       <div class="zoom"><button type="button" id="zoom-in" aria-label="Zoom in">+</button><button type="button" id="zoom-out" aria-label="Zoom out">−</button></div>
       <button type="button" id="go-rover">Rover</button>
       <button type="button" id="go-real">Real rover</button>
       <button type="button" id="go-crater">Jezero</button>
+      <button type="button" id="plan-mode" aria-pressed="false" title="Tap the map to add waypoints for the rover's next drive">Plan drive</button>
     </div>
     <details class="layers" id="layers">
       <summary>Layers</summary>
@@ -265,14 +321,32 @@
       <div class="grp">Terrain</div>
       <label><input type="checkbox" data-layer="shade"> Shaded relief</label>
       <label><input type="checkbox" data-layer="slope"> Slope (5° steps)</label>
+      <label><input type="checkbox" data-layer="rocks" checked> Rocks (modeled, close up)</label>
       <div class="grp">Mission</div>
       <label><input type="checkbox" data-layer="traverse" checked> Real traverse</label>
       <label><input type="checkbox" data-layer="waypoints" checked> Waypoints and sols</label>
       <label><input type="checkbox" data-layer="coverage"> Data footprints</label>
     </details>
     <div class="map-status" id="map-status" role="status"></div>
+    <div class="planbar" id="planbar" hidden><span id="pb-text"></span><button type="button" id="pb-undo">Undo</button><button type="button" id="pb-run">Simulate</button><button type="button" id="pb-send" class="primary">Send</button><button type="button" id="pb-done">Done</button></div>
     <div class="readout" id="readout"></div>
     <div class="attrib">HiRISE: NASA/JPL/UArizona · CTX: NASA/JPL/MSSS · processing: USGS Astrogeology (CC0) · Viking MDIM 2.1: NASA/USGS via Mars Trek · traverse: NASA/JPL-Caltech</div>
+  </section>
+  <section id="plan-panel" class="panel" aria-labelledby="plan-h">
+    <h2 id="plan-h">Drive plan <span id="pl-chip" class="chip asleep">—</span></h2>
+    <p class="state" id="pl-state"></p>
+    <p class="pl-msg" id="pl-msg" role="status"></p>
+    <ol class="wps" id="pl-wps"></ol>
+    <div class="pl-set">
+      <label>Start <select id="pl-start"></select> LMST</label>
+      <label>End heading <input id="pl-end" type="number" min="0" max="359" step="1" placeholder="any">°</label>
+      <label>Tilt limit <input id="pl-tilt" type="number" min="5" max="30" step="1">°</label>
+      <label>Slip limit <input id="pl-slip" type="number" min="10" max="90" step="5">%</label>
+      <label>Time limit <input id="pl-limit" type="number" min="10" max="240" step="5"> min</label>
+    </div>
+    <pre class="seq" id="pl-seq"></pre>
+    <div class="pl-sim" id="pl-sim"></div>
+    <div class="btns"><button type="button" id="pl-mode">Plan on the map</button><button type="button" id="pl-run">Simulate</button><button type="button" id="pl-send" class="primary">Send to rover</button><button type="button" id="pl-clear">Clear</button></div>
   </section>
   <section id="comms-panel" class="panel" aria-labelledby="comms-h">
     <h2 id="comms-h">Communication windows</h2>
@@ -282,7 +356,7 @@
   </section>
   <section id="log-panel" class="panel" aria-labelledby="log-h">
     <h2 id="log-h">Event log</h2>
-    <p class="sub-h">At the rover, newest first.</p>
+    <p class="sub-h">Newest first. The rover's own reports appear when their data reaches Earth.</p>
     <ol id="log"></ol>
   </section>
   <section id="timeline-panel" class="panel" aria-label="Timeline">
@@ -291,6 +365,7 @@
 </main>
 <nav id="tabs" aria-label="Panels">
   <button type="button" data-tab="map" aria-pressed="true">Map</button>
+  <button type="button" data-tab="plan" aria-pressed="false">Plan</button>
   <button type="button" data-tab="comms" aria-pressed="false">Comms</button>
   <button type="button" data-tab="rover" aria-pressed="false">Rover</button>
   <button type="button" data-tab="log" aria-pressed="false">Log</button>
@@ -320,9 +395,10 @@ function fmtDOY(ms, seconds = true) {
   const doy = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / DAY) + 1;
   return y + '-' + pad(doy, 3) + 'T' + fmtUTC(ms, seconds);
 }
-// Decimal hours as hh:mm or hh:mm:ss, rounded down so it never shows 24:00.
+// Decimal hours as hh:mm or hh:mm:ss, rounded down so it never shows 24:00. The 2 ms allowance keeps a time
+// converted to milliseconds and back, like 11:00 LMST, from showing as 10:59.
 function fmtHours(h, seconds = false) {
-  const s = Math.min(86399, Math.floor(mod(h, 24) * 3600 + 1e-6));
+  const s = Math.min(86399, Math.floor(mod(h, 24) * 3600 + 0.002));
   return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + (seconds ? ':' + pad(s % 60) : '');
 }
 function fmtDur(sec) {
@@ -549,12 +625,26 @@ function bisect(a, b, f) {  // a time between a and b where f changes sign
   for (let i = 0; i < 14; i++) { const m = (a + b) / 2; if ((f(m) < 0) === fa) a = m; else b = m; }
   return Math.round((a + b) / 2);
 }
+// Each sol's windows are worked out once, for the landing site: a few hundred metres of driving moves pass and
+// window times by well under a second. Drives look up windows days ahead, so this covers any sol, not just the
+// ones on screen.
+const solCache = new Map();
+function solWindows(sol) {
+  let c = lruGet(solCache, sol);
+  if (!c) {
+    const a = solStart(sol), b = solStart(sol + 1);
+    const passes = ORBITERS.flatMap((o) => findPasses(o, ROVER, a - 30 * MIN, b + 30 * MIN)).filter((p) => p.start >= a && p.start < b);
+    c = { passes: passes.sort((p, q) => p.start - q.start), dte: findDTE(ROVER, sol) };
+    lruPut(solCache, sol, c, 64);
+  }
+  return c;
+}
 function buildSchedule(site, t0, t1) {
-  const passes = ORBITERS.flatMap((o) => findPasses(o, site, t0 - 30 * MIN, t1));
-  const dte = [];
+  const passes = [], dte = [];
   for (let sol = solAt(t0) - 1; sol <= solAt(t1) + 1; sol++) {
-    const w = findDTE(site, sol);
-    if (w && w.end > t0 - 30 * MIN && w.start < t1) dte.push(w);
+    const c = solWindows(sol);
+    for (const p of c.passes) if (p.end > t0 - 30 * MIN && p.start < t1) passes.push(p);
+    if (c.dte && c.dte.end > t0 - 30 * MIN && c.dte.start < t1) dte.push(c.dte);
   }
   const windows = [...passes, ...dte].sort((a, b) => a.start - b.start);
   const spans = [];
@@ -966,7 +1056,7 @@ ROVER.X = lonToX(ROVER.lon); ROVER.Y = latToY(ROVER.lat);
 const STORE_KEY = 'mars-rover-ops:v1';
 const PERSIST = location.hash !== '#test';   // the self-test leaves storage alone
 const clock = makeClock();
-const layerOn = { hirise: true, ctx: true, viking: true, shade: false, slope: false, traverse: true, waypoints: true, coverage: false };
+const layerOn = { hirise: true, ctx: true, viking: true, shade: false, slope: false, rocks: true, traverse: true, waypoints: true, coverage: false };
 const view = { X: ROVER.X, Y: ROVER.Y, mpp: 2 };    // map centre (projected metres) and ground metres per CSS pixel
 const MPP_MIN = 0.04, MPP_MAX = 30000;
 let sched = null, traverse = null, roverTerrain = null, tab = 'map';
@@ -979,17 +1069,394 @@ function loadState() {
     if (Number.isFinite(s.offset) && s.offset >= 0) clock.offset = s.offset;
     if (s.view && [s.view.X, s.view.Y, s.view.mpp].every(Number.isFinite)) Object.assign(view, { X: s.view.X, Y: s.view.Y, mpp: clamp(s.view.mpp, MPP_MIN, MPP_MAX) });
     if (s.layers) for (const k in layerOn) if (typeof s.layers[k] === 'boolean') layerOn[k] = s.layers[k];
-    if (['map', 'comms', 'rover', 'log'].includes(s.tab)) tab = s.tab;
+    if (['map', 'plan', 'comms', 'rover', 'log'].includes(s.tab)) tab = s.tab;
+    if (s.plan) restorePlan(s.plan);
+    if (Array.isArray(s.loads)) loads = s.loads.filter(validLoad);
   } catch (e) { warn('could not read saved state', e); }
 }
 function saveState() {
   if (!PERSIST) return;
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, offset: clock.offset, view, layers: layerOn, tab, plan, loads })); } catch (e) { /* storage is full or blocked; nothing to keep */ }
 }
 function ensureSchedule(now) {
   if (sched && now > sched.t0 + 0.25 * SOL_MS && now < sched.t1 - 1.25 * SOL_MS) return;
   sched = buildSchedule(ROVER, now - 1.25 * SOL_MS, now + 2.5 * SOL_MS);
   shown.delete('windows'); shown.delete('log');
+}
+
+/* ===================== ROVER MODEL ===================== */
+// Ground positions are in the rover's SITE frame, as in Mars 2020 telemetry: x north and y east, in metres from the
+// site's origin, which here is the sandbox rover's landing pose. Headings are degrees from north, clockwise.
+const SITE_K = Math.cos(ROVER.lat * DEG);
+const siteToXY = (x, y) => ({ X: ROVER.X + y / SITE_K, Y: ROVER.Y + x });
+const xyToSite = (X, Y) => ({ x: Y - ROVER.Y, y: (X - ROVER.X) * SITE_K });
+const HOME = { t: 0, x: 0, y: 0, hdg: ROVER.heading, site: 3, drive: 0, odo: 0 };
+// Wheel centres in the rover frame (metres forward, metres right): Perseverance is about 3 m long and 2.7 m wide.
+const WHEELS = [[1.25, -1.15, 'left front'], [1.25, 1.15, 'right front'], [0, -1.15, 'left middle'], [0, 1.15, 'right middle'], [-1.25, -1.15, 'left rear'], [-1.25, 1.15, 'right rear']];
+const WHEEL_W = 0.2;   // half a wheel's width, m
+// Driving speeds in m/s. Blind drives go at the top speed of 4.2 cm/s; checking position with visual odometry, and
+// choosing a safe path with AutoNav, take time. Turns in place run at about 1° a second. All are approximate.
+const MODES = { BLIND: { speed: 0.042, name: 'blind' }, VO: { speed: 0.035, name: 'visual odometry' }, AUTONAV: { speed: 0.028, name: 'AutoNav' } };
+const TURN_RATE = 1, STEP = 0.25;
+
+function rng(seed) {   // mulberry32: a small, repeatable random number generator
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const gauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+function hash3(i, j, s) {   // a repeatable number in [0, 1) for a grid cell
+  let h = Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1) ^ Math.imul(s, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+// Rocks. Orbital images can't show most of the rocks that matter to a rover, so these are modeled: each 2 m square
+// of ground may hold one, placed by a hash of the square, with a power-law size (many pebbles, few boulders) and a
+// height of half the width, as for typical Mars rocks. A rock over 30 cm tall is a hazard: a wheel on it takes the
+// suspension past its limits. The sky crane's rocket plumes swept the landing spot clear.
+const ROCK_CELL = 2, ROCK_P = 0.15, ROCK_MIN = 0.15, ROCK_MAX = 1.2, ROCK_HAZARD = 0.3, SCOUR = 4;
+function rockInCell(i, j) {
+  if (hash3(i, j, 1) >= ROCK_P) return null;
+  const x = (i + hash3(i, j, 3)) * ROCK_CELL, y = (j + hash3(i, j, 4)) * ROCK_CELL;
+  if (Math.hypot(x, y) < SCOUR) return null;
+  const d = Math.min(ROCK_MAX, ROCK_MIN / Math.sqrt(1 - hash3(i, j, 2)));
+  return { key: i + ',' + j, x, y, d, h: d / 2 };
+}
+function rocksNear(x, y, r) {   // every rock reaching within r of a point
+  const out = [], m = r + ROCK_MAX / 2;
+  for (let i = Math.floor((x - m) / ROCK_CELL); i <= Math.floor((x + m) / ROCK_CELL); i++) {
+    for (let j = Math.floor((y - m) / ROCK_CELL); j <= Math.floor((y + m) / ROCK_CELL); j++) {
+      const k = rockInCell(i, j);
+      if (k && Math.hypot(k.x - x, k.y - y) <= r + k.d / 2) out.push(k);
+    }
+  }
+  return out;
+}
+
+// The rover's attitude: the plane through its six wheels, each on the ground or riding up on a rock. T(x, y) is the
+// ground's elevation (NaN where it isn't known) and rocks(x, y, r) lists the rocks near a point.
+function attitude(T, rocks, x, y, hdg) {
+  const c = Math.cos(hdg * DEG), s = Math.sin(hdg * DEG), near = rocks(x, y, 2.2), wheels = [];
+  let sz = 0, sf = 0, sr = 0;
+  for (const [f, r, name] of WHEELS) {
+    const wx = x + f * c - r * s, wy = y + f * s + r * c, g = T(wx, wy);
+    if (!Number.isFinite(g)) return null;
+    let rock = null;
+    for (const k of near) if (Math.hypot(k.x - wx, k.y - wy) < k.d / 2 + WHEEL_W && (!rock || k.h > rock.h)) rock = k;
+    const z = g + (rock ? rock.h : 0);
+    sz += z; sf += z * f; sr += z * r;
+    wheels.push({ name, rock });
+  }
+  const b = sf / 6.25, q = sr / 7.935;   // least-squares slopes along and across the rover (the sums of f² and r²)
+  return { z: sz / 6, pitch: Math.atan(b) * RAD, roll: Math.atan(q) * RAD, tilt: Math.atan(Math.hypot(b, q)) * RAD, wheels };
+}
+// Wheel slip grows with the slope being climbed: a typical curve for loose soil, not a measured one.
+const slipFor = (pitch) => Math.min(0.9, 0.02 + 0.0012 * Math.max(0, pitch) ** 2);
+
+// Runs a drive sequence from a start pose { x, y, hdg, site, drive, odo }. Returns where the rover went (a sample
+// about every metre: [time, x, y, heading, tilt]), its event reports (EVRs), its final pose, and why it stopped
+// early, if it did. o: { T, rocks, t0 (ms), seed, tilt (deg), slip (0-1), limit (s), nominal }. A nominal run has
+// no random slip or drift: it's the prediction that planning shows. Blind drives count wheel turns, so slip makes
+// them end short; visual odometry measures the true motion, steers out the error and stops on too much slip;
+// AutoNav does that too, and steers around hazards.
+function simulateDrive(cmds, start, o) {
+  const rand = rng(o.seed || 1), noise = o.nominal ? () => 0 : () => gauss(rand), tEnd = o.t0 + o.limit * 1000;
+  const evrs = [], samples = [], legs = [], known = new Set();
+  let t = o.t0, x = start.x, y = start.y, hdg = start.hdg, odo = start.odo || 0, drive = start.drive || 0;
+  let stop = null, maxTilt = 0, att = null, mark = -1;
+  const evr = (lvl, text) => evrs.push({ t: Math.round(t), lvl, text });
+  const sample = () => {
+    const last = samples[samples.length - 1];
+    if (!last || last[0] !== Math.round(t)) samples.push([Math.round(t), +x.toFixed(3), +y.toFixed(3), +hdg.toFixed(2), att ? +att.tilt.toFixed(2) : 0]);
+    mark = odo;
+  };
+  const halt = (code, text) => { stop = { code, text }; evr('WARNING_HI', 'Drive stopped: ' + text); return false; };
+  const blocked = (a, ok) => a.wheels.find((w) => w.rock && w.rock.h > ROCK_HAZARD && !ok.has(w.rock.key));
+  // Checks the rover where it stands, and stops the drive on a fault.
+  const check = () => {
+    att = attitude(o.T, o.rocks, x, y, hdg);
+    if (!att) return halt('NO_MAP', 'it reached ground with no elevation data');
+    maxTilt = Math.max(maxTilt, att.tilt);
+    if (att.tilt > o.tilt) return halt('TILT', 'tilt ' + att.tilt.toFixed(1) + '° is over the ' + o.tilt + '° limit');
+    const w = blocked(att, known);
+    if (w) return halt('SUSPENSION', 'the ' + w.name + ' wheel climbed a ' + w.rock.h.toFixed(2) + ' m rock, past the suspension limits');
+    if (t > tEnd) return halt('TIME', 'the ' + Math.round(o.limit / 60) + '-minute time limit is up');
+    return true;
+  };
+  const turnTo = (target) => {
+    const d = mod(target - hdg + 180, 360) - 180, n = Math.ceil(Math.abs(d) / 10);
+    for (let i = 0; i < n; i++) {
+      hdg = mod(hdg + d / n, 360); t += Math.abs(d / n) / TURN_RATE * 1000;
+      if (!check()) return false;
+    }
+    return true;
+  };
+  // Turns the wheels through `step` metres along the heading; slip eats part of it, and the heading drifts a little.
+  const advance = (step, speed) => {
+    const s = clamp(slipFor(att.pitch) + 0.03 * noise(), 0, 0.9), d = (1 - s) * step;
+    hdg = mod(hdg + 0.4 * noise() * step, 360);
+    x += d * Math.cos(hdg * DEG); y += d * Math.sin(hdg * DEG); odo += d; t += step / speed * 1000;
+    if (odo - mark >= 1) sample();
+    return check();
+  };
+  const bearing = (c) => mod(Math.atan2(c.y - y, c.x - x) * RAD, 360);
+  // AutoNav: of the headings within 90° of the waypoint, the nearest to it with no tall rocks (allowing a safety
+  // margin) or steep ground in the next few metres, or in the turn to face it. A simple stand-in for Perseverance's
+  // ENav, which scores possible arcs the same way.
+  const safe = (px, py, h, ok) => {
+    const a = attitude(o.T, o.rocks, px, py, h);
+    if (!a || a.tilt > o.tilt - 2) return false;
+    const c = Math.cos(h * DEG), s = Math.sin(h * DEG), near = o.rocks(px, py, 2.5);
+    for (const [f, r] of WHEELS) {
+      const wx = px + f * c - r * s, wy = py + f * s + r * c;
+      for (const k of near) if (k.h > ROCK_HAZARD * 0.8 && !ok.has(k.key) && Math.hypot(k.x - wx, k.y - wy) < k.d / 2 + WHEEL_W + 0.25) return false;
+    }
+    return true;
+  };
+  const pathClear = (h, len, ok) => {
+    const d = mod(h - hdg + 180, 360) - 180;
+    if (Math.abs(d) > 15) for (let i = 1, n = Math.ceil(Math.abs(d) / 10); i < n; i++) if (!safe(x, y, hdg + d * i / n, ok)) return false;
+    for (let s = 0; s <= len + 1e-9; s += STEP) if (!safe(x + s * Math.cos(h * DEG), y + s * Math.sin(h * DEG), h, ok)) return false;
+    return true;
+  };
+  const goto = (c) => {
+    const M = MODES[c.mode];
+    if (c.mode === 'BLIND') {
+      const dist = Math.hypot(c.x - x, c.y - y);
+      if (!turnTo(bearing(c))) return false;
+      for (let left = dist; left > 1e-9; left -= STEP) if (!advance(Math.min(STEP, left), M.speed)) return false;
+      return true;
+    }
+    let note = '', side = 1;   // AutoNav keeps to the side of a hazard it chose, rather than weaving
+    for (let n = 0; n < 4000; n++) {
+      const dist = Math.hypot(c.x - x, c.y - y);
+      if (dist <= c.tol) return true;
+      const goal = bearing(c);
+      let aim = goal;
+      if (c.mode === 'AUTONAV') {
+        const ok = new Set([...known, ...att.wheels.filter((w) => w.rock).map((w) => w.rock.key)]);
+        aim = null;
+        for (const off of [0, ...[10, 20, 30, 45, 60, 90].flatMap((v) => [side * v, -side * v])]) {
+          if (pathClear(mod(goal + off, 360), Math.min(3, dist + 1.5), ok)) { aim = mod(goal + off, 360); if (off) side = Math.sign(off); break; }
+        }
+        if (aim === null) return halt('NO_PATH', 'AutoNav found no safe path toward waypoint ' + c.wp);
+        const off = Math.round(mod(aim - goal + 180, 360) - 180), now = off ? 'steering ' + Math.abs(off) + '° ' + (off > 0 ? 'right' : 'left') + ' of waypoint ' + c.wp + ' around a hazard' : '';
+        if (now && now !== note) evr('ACTIVITY_LO', 'AutoNav: ' + now);
+        note = now;
+      }
+      if (Math.abs(mod(aim - hdg + 180, 360) - 180) > 15) { if (!turnTo(aim)) return false; } else hdg = aim;
+      // A visual odometry update each metre measures how far the rover really went.
+      const seg = Math.min(1, dist), x0 = x, y0 = y;
+      for (let left = seg; left > 1e-9; left -= STEP) if (!advance(Math.min(STEP, left), M.speed)) return false;
+      const slip = 1 - Math.hypot(x - x0, y - y0) / seg;
+      if (slip > o.slip) return halt('SLIP', 'visual odometry measured ' + Math.round(slip * 100) + '% slip, over the ' + Math.round(o.slip * 100) + '% limit');
+    }
+    return halt('NO_PROGRESS', 'no progress toward waypoint ' + c.wp);
+  };
+
+  att = attitude(o.T, o.rocks, x, y, hdg);
+  if (att) for (const w of att.wheels) if (w.rock) known.add(w.rock.key);   // rocks it was already parked on
+  evr('COMMAND', 'Drive sequence started: ' + cmds.length + ' command' + (cmds.length === 1 ? '' : 's'));
+  const ready = check();
+  sample();
+  if (ready) {
+    for (const c of cmds) {
+      const odo0 = odo;
+      if (c.op === 'TURN_ABS') {
+        evr('COMMAND', 'TURN_ABS to ' + c.hdg.toFixed(1) + '°');
+        if (!turnTo(c.hdg)) break;
+      } else {
+        evr('COMMAND', 'GOTO_WP ' + c.wp + ' at x ' + c.x.toFixed(2) + ', y ' + c.y.toFixed(2) + ', ' + MODES[c.mode].name);
+        const ok = goto(c);
+        drive++;
+        legs.push({ wp: c.wp, mode: c.mode, ok, miss: Math.hypot(c.x - x, c.y - y), dist: odo - odo0 });
+        if (!ok) break;
+        evr('ACTIVITY_HI', 'Waypoint ' + c.wp + ' done: ' + (odo - odo0).toFixed(1) + ' m driven, ending ' + Math.hypot(c.x - x, c.y - y).toFixed(2) + ' m from it'
+          + (c.mode === 'BLIND' ? ' (blind, so slip went unmeasured)' : ''));
+      }
+      sample();
+    }
+  }
+  sample();
+  const a = att || {};
+  const end = { t: Math.round(t), x, y, hdg, site: start.site || 3, drive, odo, z: a.z, pitch: a.pitch, roll: a.roll, tilt: a.tilt };
+  evr(stop ? 'WARNING_HI' : 'ACTIVITY_HI', 'Drive ' + (stop ? 'ended early' : 'complete') + ': ' + (odo - (start.odo || 0)).toFixed(1) + ' m in '
+    + fmtDur((t - o.t0) / 1000) + ', heading ' + hdg.toFixed(1) + '°' + (a.tilt !== undefined ? ', tilt ' + a.tilt.toFixed(1) + '°' : '') + '. Site/drive now ' + end.site + '_' + drive);
+  return { samples, evrs, end, stop, maxTilt, legs };
+}
+
+// Ground elevation for a drive, from tiles loaded beforehand so the drive can run without waiting: the sharpest
+// elevation model at each point, interpolated between its posts.
+async function terrainFor(pts, margin = 30) {
+  if (!DTMS.some((D) => D.ready)) throw new Error("the elevation models haven't loaded, and planning needs them (and a network connection)");
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  const sw = siteToXY(x0 - margin, y0 - margin), ne = siteToXY(x1 + margin, y1 + margin), tiles = new Map(), waits = [];
+  for (const D of DTMS) {
+    if (!D.ready) continue;
+    const lv = D.levels[0], span = (v, o, p, t) => Math.floor((v - o) / p / t);
+    const c0 = Math.max(0, span(sw.X, lv.x0, lv.px, lv.tw)), c1 = Math.min(lv.across - 1, span(ne.X, lv.x0, lv.px, lv.tw));
+    const r0 = Math.max(0, span(lv.y0, ne.Y, lv.py, lv.th)), r1 = Math.min(lv.down - 1, span(lv.y0, sw.Y, lv.py, lv.th));
+    for (let ty = r0; ty <= r1; ty++) for (let tx = c0; tx <= c1; tx++) waits.push(dtmArray(D, 0, tx, ty).then((z) => tiles.set(D.id + '/' + tx + '/' + ty, z)));
+  }
+  await Promise.all(waits);
+  return (x, y) => elevationFrom(tiles, x, y);
+}
+function elevationFrom(tiles, x, y) {
+  const { X, Y } = siteToXY(x, y);
+  for (const D of DTMS) {
+    if (!D.ready || !inBounds(D.bounds, X, Y)) continue;
+    const lv = D.levels[0], col = (X - lv.x0) / lv.px - 0.5, row = (lv.y0 - Y) / lv.py - 0.5, c = Math.floor(col), r = Math.floor(row);
+    const v = (cc, rr) => {
+      if (cc < 0 || rr < 0 || cc >= lv.w || rr >= lv.h) return NaN;
+      const tx = Math.floor(cc / lv.tw), ty = Math.floor(rr / lv.th), z = tiles.get(D.id + '/' + tx + '/' + ty);
+      const val = z ? z[(rr - ty * lv.th) * lv.tw + cc - tx * lv.tw] : NaN;
+      return validValue(val, D.cog.nodata) ? val : NaN;
+    };
+    const fx = col - c, fy = row - r;
+    const z = (v(c, r) * (1 - fx) + v(c + 1, r) * fx) * (1 - fy) + (v(c, r + 1) * (1 - fx) + v(c + 1, r + 1) * fx) * fy;
+    if (Number.isFinite(z)) return z;
+  }
+  return NaN;
+}
+
+/* ===================== COMMANDING ===================== */
+// The drive being planned, and the command loads sent to the rover. A load's outcome is worked out once, when it is
+// sent, and stored: where the rover is, and what Earth has heard, follow from the clock, so the rover keeps driving
+// while the page is closed.
+const plan = { wps: [], startH: 11, endHdg: null, tilt: 20, slip: 40, limit: 90 };
+let loads = [], preview = null, planMode = false, planBusy = false, planMsg = null;
+const WP_MAX = 12, LEG_MAX = 150, WP_TOL = 0.5, RADIATE = 3 * MIN, EXEC_AFTER = 5 * MIN, START_HOURS = [10, 11, 12, 13, 14];
+function restorePlan(p) {
+  if (Array.isArray(p.wps)) plan.wps = p.wps.filter((w) => w && Number.isFinite(w.x) && Number.isFinite(w.y) && MODES[w.mode]).slice(0, WP_MAX).map((w) => ({ x: w.x, y: w.y, mode: w.mode }));
+  if (START_HOURS.includes(p.startH)) plan.startH = p.startH;
+  plan.endHdg = Number.isFinite(p.endHdg) ? mod(p.endHdg, 360) : null;
+  if (Number.isFinite(p.tilt)) plan.tilt = clamp(p.tilt, 5, 30);
+  if (Number.isFinite(p.slip)) plan.slip = clamp(p.slip, 10, 90);
+  if (Number.isFinite(p.limit)) plan.limit = clamp(p.limit, 10, 240);
+}
+const validLoad = (L) => !!L && Number.isFinite(L.id) && ['sent', 'radiate', 'arrive', 'exec'].every((k) => Number.isFinite(L[k])) && Array.isArray(L.cmds)
+  && !!L.res && Array.isArray(L.res.samples) && Array.isArray(L.res.evrs) && !!L.res.end && Number.isFinite(L.res.end.t) && !!L.nominal;
+function planCommands(p) {
+  const cmds = p.wps.map((w, i) => ({ op: 'GOTO_WP', wp: i + 1, x: w.x, y: w.y, mode: w.mode, tol: WP_TOL }));
+  if (p.endHdg !== null && cmds.length) cmds.push({ op: 'TURN_ABS', hdg: p.endHdg });
+  return cmds;
+}
+const signed = (v) => (v < 0 ? '-' : '+') + Math.abs(v).toFixed(2);
+const cmdText = (c) => (c.op === 'TURN_ABS' ? 'TURN_ABS hdg=' + c.hdg.toFixed(1) : 'GOTO_WP wp' + c.wp + ' x=' + signed(c.x) + ' y=' + signed(c.y) + ' mode=' + c.mode);
+
+// The first X-band window a load sent at Earth time t can catch. The DSN radiates one light time before the rover
+// hears it, and sending a load takes a few minutes. There are no windows near solar conjunction.
+function findUplink(t) {
+  for (let sol = solAt(t) - 1; sol <= solAt(t) + 30; sol++) {
+    const w = solWindows(sol).dte;
+    if (!w || w.end - w.owlt - RADIATE < t) continue;
+    const radiate = Math.max(t, w.start - w.owlt);
+    return { w, radiate, arrive: radiate + w.owlt + RADIATE };
+  }
+  return null;
+}
+// A drive starts at its planned local time, or soon after the load arrives if that is later, and must be over by
+// the end of the rover's working day.
+function execTimes(arrive, p) {
+  const sol = solAt(arrive), t0 = Math.max(arrive + EXEC_AFTER, lmstToMs(sol, p.startH));
+  return { t0, limit: Math.max(600, Math.min(p.limit * 60, (lmstToMs(sol, SLEEP_H) - t0) / 1000)) };
+}
+
+// A drive's data waits in the rover's memory and goes down through the relay orbiters on the next passes, most
+// important first and then oldest first, as far as each pass's data volume allows. A product can span passes, and is
+// on Earth when its last part is. For now each drive makes one product: its event reports and telemetry.
+let deliveryCache = null;
+const productsOf = (L) => [{ key: L.id + ':tlm', L, gen: L.res.end.t, mbit: 1.5, pri: 1 }];
+function deliveries() {
+  if (deliveryCache) return deliveryCache;
+  const prods = loads.flatMap(productsOf).sort((a, b) => a.gen - b.gen), out = new Map(), left = new Map(prods.map((p) => [p.key, p.mbit]));
+  let first = 0;
+  for (let sol = prods.length ? solAt(prods[0].gen) : 0, n = 0; out.size < prods.length && n < 400; sol++, n++) {
+    while (out.has(prods[first].key)) first++;
+    sol = Math.max(sol, solAt(prods[first].gen));   // nothing older is waiting, so skip to the sol of the next product
+    for (const ps of solWindows(sol).passes) {
+      let cap = ps.mbit;
+      for (const p of prods.filter((q) => !out.has(q.key) && q.gen <= ps.start).sort((a, b) => a.pri - b.pri || a.gen - b.gen)) {
+        const take = Math.min(cap, left.get(p.key));
+        left.set(p.key, left.get(p.key) - take); cap -= take;
+        if (left.get(p.key) <= 1e-9) out.set(p.key, ps);
+        if (cap <= 1e-9) break;
+      }
+    }
+  }
+  return (deliveryCache = out);
+}
+// What Earth has heard by `now`: the drives reported so far, with the pass that brought each down, and so the
+// rover's last reported pose.
+function earthView(now) {
+  const d = deliveries(), heard = [];
+  let pose = HOME, ert = -Infinity;
+  for (const L of loads) {
+    const ps = d.get(L.id + ':tlm');
+    if (!ps || ps.onEarth > now) continue;
+    heard.push({ L, ps });
+    pose = L.res.end; ert = ps.onEarth;
+  }
+  return { pose, ert, heard };
+}
+// The latest load, until Earth has its results: there is one drive in flight at a time, as in real operations,
+// where each sol's drive is planned from where the last one ended.
+function pendingLoad(now) {
+  const L = loads[loads.length - 1], ps = L && deliveries().get(L.id + ':tlm');
+  return L && (!ps || ps.onEarth > now) ? L : null;
+}
+function nextPassAfter(t) {
+  for (let sol = solAt(t); sol <= solAt(t) + 3; sol++) { const p = solWindows(sol).passes.find((q) => q.start >= t); if (p) return p; }
+  return null;
+}
+// Where a load is, as far as Earth can tell: predicted from the schedule, until the results come down.
+function loadStatus(L, now) {
+  const lm = (t) => 'sol ' + solAt(t) + ' ' + fmtHours(lmst(t)) + ' LMST', ps = deliveries().get(L.id + ':tlm');
+  if (now < L.radiate) return { chip: 'QUEUED', text: L.name + ' waits for ' + L.dish + ' at ' + L.station + ', which radiates it in ' + fmtDur((L.radiate - now) / 1000) + '. It reaches the rover at ' + lm(L.arrive) + '.' };
+  if (now < L.arrive) return { chip: 'UPLINK', text: L.dish + ' has sent ' + L.name + '. It reaches the rover in ' + fmtDur((L.arrive - now) / 1000) + ', at the speed of light.' };
+  if (now < L.exec) return { chip: 'ON BOARD', text: L.name + ' should be on board. The drive starts at ' + lm(L.exec) + ', in ' + fmtDur((L.exec - now) / 1000) + '.' };
+  if (now < L.nominal.end) return { chip: 'DRIVING', text: 'The rover should be driving: the plan ends at ' + lm(L.nominal.end) + '. Nothing is known until the data comes down.' };
+  if (ps && ps.start <= now) return { chip: 'DATA COMING', text: 'The drive data went up to ' + ps.orbiter.id + ' at ' + lm(ps.start) + ' and reaches Earth at about ' + fmtUTC(ps.onEarth, false) + ' UTC.' };
+  const p = nextPassAfter(Math.max(now, L.nominal.end));
+  return { chip: 'AWAITING DATA', text: 'The drive should be over. Its data comes down on the next relay pass' + (p ? ': ' + p.orbiter.id + ' at ' + lm(p.start) : '') + '.' };
+}
+const planKey = (from) => JSON.stringify([plan, from.t, from.x, from.y, from.hdg]);
+// The planning simulation: no random slip or drift, so it is the plan's best guess.
+async function simulatePlan(now) {
+  const from = earthView(now).pose, cmds = planCommands(plan), up = findUplink(now), key = planKey(from);
+  const ex = up ? execTimes(up.arrive, plan) : { t0: now, limit: plan.limit * 60 };
+  const T = await terrainFor([from, ...plan.wps]);
+  const res = simulateDrive(cmds, from, { T, rocks: rocksNear, t0: ex.t0, tilt: plan.tilt, slip: plan.slip / 100, limit: ex.limit, nominal: true });
+  return { key, from, cmds, up, ex, res };
+}
+const compactRun = (r) => ({ samples: r.samples, evrs: r.evrs, stop: r.stop, maxTilt: +r.maxTilt.toFixed(2),
+  end: Object.fromEntries(Object.entries(r.end).map(([k, v]) => [k, Number.isFinite(v) ? +v.toFixed(k === 't' ? 0 : 3) : v])) });
+// Sends the simulated plan: it takes the next X-band window, and runs on the rover with real slip and drift.
+async function sendPlan(now) {
+  const pv = preview, up = findUplink(now);
+  if (!pv || pv.key !== planKey(earthView(now).pose)) throw new Error('simulate the plan first');
+  if (!up) throw new Error('there is no X-band window in the next 30 sols');
+  const ex = execTimes(up.arrive, plan), id = (loads.length ? loads[loads.length - 1].id : 0) + 1, name = 'drv_' + pad(id, 5);
+  const T = await terrainFor([pv.from, ...plan.wps]);
+  const res = simulateDrive(pv.cmds, pv.from, { T, rocks: rocksNear, t0: ex.t0, tilt: plan.tilt, slip: plan.slip / 100, limit: ex.limit, seed: hash3(id, Math.floor(now / 1000) | 0, 7) * 4294967296 });
+  res.evrs.unshift({ t: Math.round(up.arrive), lvl: 'COMMAND', text: 'Command load ' + name + ' received from ' + up.w.dish + ' and validated; it runs at ' + fmtHours(lmst(ex.t0)) + ' LMST' });
+  loads.push({ id, name, sent: now, radiate: up.radiate, arrive: up.arrive, exec: ex.t0, limit: ex.limit, dish: up.w.dish, station: up.w.station.name,
+    cmds: pv.cmds, nominal: { end: pv.res.end.t, dist: +(pv.res.end.odo - (pv.from.odo || 0)).toFixed(2) }, res: compactRun(res) });
+  deliveryCache = null; preview = null; plan.wps = []; plan.endHdg = null;
+}
+// Going back in time undoes any loads sent from the future.
+function dropLoadsAfter(t) {
+  const n = loads.length;
+  loads = loads.filter((L) => L.sent <= t);
+  if (loads.length !== n) { deliveryCache = null; preview = null; }
+  return n - loads.length;
 }
 
 /* ===================== MAP VIEW AND RENDERING ===================== */
@@ -1139,11 +1606,12 @@ function drawVectors(ctx, W, H, k) {
       label(ctx, 'Perseverance, sol ' + p.sol + ' (real)', x + 12, y, '#ffb27a');
     }
   }
-  // Octavia E. Butler Landing, and the sandbox rover parked on it.
-  const rx = sx(ROVER.X), ry = sy(ROVER.Y);
+  drawDrives(ctx, sx, sy, W, H);
+  // The sandbox rover, where it last reported.
+  const pose = earth.pose, rp = siteToXY(pose.x, pose.y), rx = sx(rp.X), ry = sy(rp.Y);
   if (onScreen(rx, ry, 200)) {
     const len = 3 / view.mpp, wid = 2.7 / view.mpp;
-    ctx.save(); ctx.translate(rx, ry); ctx.rotate(ROVER.heading * DEG);
+    ctx.save(); ctx.translate(rx, ry); ctx.rotate(pose.hdg * DEG);
     if (len >= 10) {
       ctx.fillStyle = 'rgba(61,220,132,.35)'; ctx.strokeStyle = '#3ddc84'; ctx.lineWidth = 1.5;
       ctx.fillRect(-wid / 2, -len / 2, wid, len); ctx.strokeRect(-wid / 2, -len / 2, wid, len);
@@ -1153,7 +1621,7 @@ function drawVectors(ctx, W, H, k) {
       ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath(); ctx.stroke(); ctx.fill();
     }
     ctx.restore();
-    label(ctx, 'Perseverance (sandbox)', rx + Math.max(12, len / 2 + 6), ry, '#8ff0b6');
+    label(ctx, 'Perseverance (sandbox)' + (earth.heard.length ? ', as last reported' : ''), rx + Math.max(12, len / 2 + 6), ry, '#8ff0b6');
   }
   // Scale bar and north arrow.
   const target = 110 * view.mpp, p10 = 10 ** Math.floor(Math.log10(target));
@@ -1165,6 +1633,68 @@ function drawVectors(ctx, W, H, k) {
   ctx.textBaseline = 'middle'; ctx.fillText('N', W - 20, H - 82); ctx.beginPath(); ctx.moveTo(W - 20, H - 74); ctx.lineTo(W - 20, H - 56); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(W - 24, H - 68); ctx.lineTo(W - 20, H - 74); ctx.lineTo(W - 16, H - 68); ctx.stroke();
   ctx.textAlign = 'start';
+}
+const MODE_COLORS = { BLIND: '#e8eef4', VO: '#4fc3f7', AUTONAV: '#b49bff' };
+const tiltColor = (t, limit) => (t < 10 ? '#3ddc84' : t < 15 ? '#f0e62e' : t < limit ? '#ff9c2e' : '#ff3a3a');
+// Rocks close up, the drives Earth has heard about, the drive on its way, and the plan being made with its
+// simulation.
+function drawDrives(ctx, sx, sy, W, H) {
+  const at = (x, y) => { const p = siteToXY(x, y); return [sx(p.X), sy(p.Y)]; };
+  const line = (pts, color, width, dash) => {
+    if (pts.length < 2) return;
+    ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.setLineDash(dash || []); ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = width + 2; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); ctx.setLineDash([]);
+  };
+  if (layerOn.rocks && view.mpp < 0.25) {
+    const a = screenToWorld(0, H), b = screenToWorld(W, 0), lo = xyToSite(a.X, a.Y), hi = xyToSite(b.X, b.Y);
+    for (let i = Math.floor(lo.x / ROCK_CELL) - 1; i <= Math.ceil(hi.x / ROCK_CELL); i++) {
+      for (let j = Math.floor(lo.y / ROCK_CELL) - 1; j <= Math.ceil(hi.y / ROCK_CELL); j++) {
+        const k = rockInCell(i, j);
+        if (!k || k.d < 0.2) continue;
+        const [x, y] = at(k.x, k.y), bad = k.h > ROCK_HAZARD;
+        ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, k.d / 2 / view.mpp), 0, 2 * Math.PI);
+        ctx.fillStyle = bad ? 'rgba(255,107,107,.4)' : 'rgba(255,214,170,.28)'; ctx.fill();
+        ctx.strokeStyle = bad ? '#ff6b6b' : 'rgba(255,214,170,.65)'; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+  }
+  for (const { L } of earth.heard) line(L.res.samples.map((s) => at(s[1], s[2])), '#3ddc84', 2);
+  const pose = earth.pose, from = at(pose.x, pose.y), pend = pendingLoad(clock.now());
+  if (pend) {
+    const pts = [from, ...pend.cmds.filter((c) => c.op === 'GOTO_WP').map((c) => at(c.x, c.y))];
+    line(pts, '#ffb02e', 2, [6, 5]);
+    for (const p of pts.slice(1)) { ctx.fillStyle = '#ffb02e'; ctx.beginPath(); ctx.arc(p[0], p[1], 3.5, 0, 2 * Math.PI); ctx.fill(); }
+  }
+  // The plan's legs, then its simulated path over them, colored by tilt, with a cross where it would stop early.
+  const pv = preview && preview.key === planKey(pose) ? preview : null;
+  let prev = from;
+  plan.wps.forEach((w) => { const p = at(w.x, w.y); line([prev, p], MODE_COLORS[w.mode], pv ? 1.5 : 2, pv ? [5, 4] : null); prev = p; });
+  if (pv) {
+    const s = pv.res.samples;
+    for (let i = 1; i < s.length; i++) line([at(s[i - 1][1], s[i - 1][2]), at(s[i][1], s[i][2])], tiltColor(s[i][4], plan.tilt), 3);
+    if (pv.res.stop && s.length) {
+      const [x, y] = at(s[s.length - 1][1], s[s.length - 1][2]);
+      ctx.beginPath(); ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y + 7); ctx.moveTo(x + 7, y - 7); ctx.lineTo(x - 7, y + 7);
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 5; ctx.stroke(); ctx.strokeStyle = '#ff3a3a'; ctx.lineWidth = 3; ctx.stroke();
+    }
+  }
+  ctx.font = '600 11px ' + MONO; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  plan.wps.forEach((w, i) => {
+    const [x, y] = at(w.x, w.y);
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, 2 * Math.PI); ctx.fillStyle = 'rgba(6,9,13,.85)'; ctx.fill();
+    ctx.strokeStyle = MODE_COLORS[w.mode]; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillText(String(i + 1), x, y + 0.5);
+  });
+  ctx.textAlign = 'start';
+}
+function waypointAt(px, py) {   // the plan waypoint under a screen point, if any
+  const W = mapCanvas.clientWidth, H = mapCanvas.clientHeight, k = kView();
+  for (let i = plan.wps.length - 1; i >= 0; i--) {
+    const p = siteToXY(plan.wps[i].x, plan.wps[i].y);
+    if (Math.hypot((p.X - view.X) * k / view.mpp + W / 2 - px, (view.Y - p.Y) / view.mpp + H / 2 - py) < 14) return i;
+  }
+  return -1;
 }
 const MONO = getComputedStyle(document.documentElement).getPropertyValue('--mono') || 'monospace';
 function label(ctx, text, x, y, color) {
@@ -1199,19 +1729,29 @@ function showReadout(sx, sy) {
 }
 function setupMap() {
   const pointers = new Map();
-  let pinch = null, moved = false;
+  let pinch = null, moved = false, travel = 0, downAt = 0, drag = null;
   const pos = (e) => { const r = mapCanvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const pinchState = () => { const [a, b] = [...pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
   mapCanvas.addEventListener('pointerdown', (e) => {
     mapCanvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, pos(e)); moved = false;
+    const p = pos(e);
+    pointers.set(e.pointerId, p); moved = false; travel = 0; downAt = performance.now();
+    const i = planMode && pointers.size === 1 && !pendingLoad(clock.now()) ? waypointAt(p.x, p.y) : -1;
+    drag = i >= 0 ? { i, was: { ...plan.wps[i] } } : null;
     pinch = pointers.size === 2 ? pinchState() : null;
     mapCanvas.classList.add('dragging');
   });
   mapCanvas.addEventListener('pointermove', (e) => {
     const p = pointers.get(e.pointerId), q = pos(e);
     if (!p) { if (e.pointerType === 'mouse') showReadout(q.x, q.y); return; }
-    if (Math.abs(q.x - p.x) + Math.abs(q.y - p.y) > 0) moved = true;
+    travel += Math.abs(q.x - p.x) + Math.abs(q.y - p.y);
+    if (travel > 6) moved = true;
+    if (drag && pointers.size === 1) {   // moving a waypoint, not the map
+      const w = screenToWorld(q.x, q.y), s = xyToSite(w.X, w.Y);
+      Object.assign(plan.wps[drag.i], { x: +s.x.toFixed(2), y: +s.y.toFixed(2) });
+      preview = null; pointers.set(e.pointerId, q); requestRender();
+      return;
+    }
     if (pointers.size === 1) panBy(q.x - p.x, q.y - p.y);
     pointers.set(e.pointerId, q);
     if (pointers.size === 2 && pinch) {
@@ -1227,7 +1767,17 @@ function setupMap() {
     const q = pos(e);
     pointers.delete(e.pointerId);
     pinch = pointers.size === 2 ? pinchState() : null;
-    if (!pointers.size) { mapCanvas.classList.remove('dragging'); if (!moved) showReadout(q.x, q.y); saveState(); }
+    if (pointers.size) return;
+    mapCanvas.classList.remove('dragging');
+    if (drag) {
+      const w = plan.wps[drag.i], p = siteToXY(w.x, w.y);
+      if (moved && !onTerrain(p.X, p.Y)) { Object.assign(w, drag.was); planNote(NO_TERRAIN); }
+      drag = null; planChanged();
+    } else if (!moved && planMode && e.type === 'pointerup' && performance.now() - downAt < 800) {
+      const w = screenToWorld(q.x, q.y);
+      addWaypoint(w.X, w.Y, clock.now());
+    } else if (!moved) showReadout(q.x, q.y);
+    saveState();
   };
   mapCanvas.addEventListener('pointerup', up);
   mapCanvas.addEventListener('pointercancel', up);
@@ -1237,10 +1787,11 @@ function setupMap() {
     const q = pos(e);
     zoomAt(q.x, q.y, Math.exp(-clamp(e.deltaY * (e.deltaMode === 1 ? 33 : 1), -300, 300) * 0.002));
   }, { passive: false });
-  mapCanvas.addEventListener('dblclick', (e) => { const q = pos(e); zoomAt(q.x, q.y, 2); });
+  mapCanvas.addEventListener('dblclick', (e) => { if (planMode) return; const q = pos(e); zoomAt(q.x, q.y, 2); });
   mapCanvas.addEventListener('keydown', (e) => {
     const W = mapCanvas.clientWidth, H = mapCanvas.clientHeight, moves = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] };
     if (moves[e.key]) panBy(...moves[e.key]);
+    else if (e.key === 'Enter' && planMode) addWaypoint(view.X, view.Y, clock.now());
     else if (e.key === '+' || e.key === '=') zoomAt(W / 2, H / 2, 2);
     else if (e.key === '-' || e.key === '_') zoomAt(W / 2, H / 2, 0.5);
     else return;
@@ -1249,7 +1800,7 @@ function setupMap() {
   const W2 = () => [mapCanvas.clientWidth / 2, mapCanvas.clientHeight / 2];
   $('zoom-in').addEventListener('click', () => { zoomAt(...W2(), 2); saveState(); });
   $('zoom-out').addEventListener('click', () => { zoomAt(...W2(), 0.5); saveState(); });
-  $('go-rover').addEventListener('click', () => { goTo(ROVER.X, ROVER.Y, 0.2); saveState(); });
+  $('go-rover').addEventListener('click', () => { const p = siteToXY(earth.pose.x, earth.pose.y); goTo(p.X, p.Y, 0.2); saveState(); });
   $('go-crater').addEventListener('click', () => { goTo(lonToX(77.52), latToY(18.40), 55); saveState(); });
   const goReal = () => {
     const p = traverse && traverse.waypoints[traverse.waypoints.length - 1];
@@ -1298,6 +1849,8 @@ function roverState(now) {
   const w = windowAt(now), awake = sched.awake.find((s) => s.a <= now && now < s.b), lm = (t) => fmtHours(lmst(t));
   if (w && w.kind === 'uhf') return { chip: 'UHF PASS', cls: 'comm', text: 'Sending data up to ' + w.orbiter.id + ' over UHF. LOS in ' + fmtDur((w.end - now) / 1000) + '.' };
   if (w) return { chip: 'X-BAND', cls: 'comm', text: 'High-gain antenna on Earth, listening for ' + w.dish + '. Window closes in ' + fmtDur((w.end - now) / 1000) + '.' };
+  const L = loads.find((x) => x.exec <= now && now < x.nominal.end);
+  if (L) return { chip: 'DRIVING', cls: 'awake', text: 'Driving ' + L.name + ', if all goes to plan, until ' + lm(L.nominal.end) + ' LMST. Earth hears how it went on a later relay pass.' };
   if (awake) return { chip: 'AWAKE', cls: 'awake', text: 'Awake. Goes to sleep at ' + lm(awake.b) + ' LMST, in ' + fmtDur((awake.b - now) / 1000) + '.' };
   const next = sched.awake.find((s) => s.a > now);
   return { chip: 'ASLEEP', cls: 'asleep', text: next ? 'Asleep. Wakes at ' + lm(next.a) + ' LMST, in ' + fmtDur((next.a - now) / 1000) + ', for ' + next.why + '.' : 'Asleep.' };
@@ -1337,18 +1890,26 @@ function updateClock(now) {
   conj.hidden = !(g.sep < 5);
   if (g.sep < 5) setText('conj', 'Solar conjunction: from Earth, Mars is ' + g.sep.toFixed(1) + '° from the Sun. The corona scrambles radio signals, so commanding is suspended until it clears ' + CONJ_SEP + '°.');
 }
+// The rover's state as Earth knows it: the pose from the last drive reported, and the predicted schedule.
 function updateRover(now) {
-  const st = roverState(now), sun = sunAltAz(now, ROVER), earth = earthAltAz(now, ROVER), w = windowAt(now);
+  const st = roverState(now), sun = sunAltAz(now, ROVER), eAlt = earthAltAz(now, ROVER), w = windowAt(now), p = earth.pose, n = earth.heard.length;
   setText('rv-chip', st.chip);
   $('rv-chip').className = 'chip ' + st.cls;
   setText('rv-state', st.text);
-  setText('rv-rmc', 'RMC ' + ROVER.rmc + ' (Octavia E. Butler Landing)');
-  setText('rv-pos', fmtLat(ROVER.lat) + ' ' + fmtLon(ROVER.lon));
-  setText('rv-elev', roverTerrain ? roverTerrain.z.toFixed(1) + ' m (' + roverTerrain.D.label + ')' : '—');
-  setText('rv-tilt', roverTerrain && roverTerrain.slope !== null ? roverTerrain.slope.toFixed(1) + '° (slope of the ground)' : '—');
-  setText('rv-head', ROVER.heading.toFixed(1) + '° (from north, clockwise)');
+  setText('rv-asof', n ? 'Pose as of ' + fmtSolTime(solAt(p.t), lmst(p.t)) + ', reported ' + fmtDur((now - earth.ert) / 1000) + ' ago.' : 'Parked where it landed: no drives yet.');
+  setText('rv-rmc', 'RMC ' + p.site + '_' + p.drive + (p.drive ? '' : ' (Octavia E. Butler Landing)'));
+  setText('rv-pos', 'x ' + signed(p.x) + ' y ' + signed(p.y) + ' m (north, east of the site origin)');
+  const ll = siteToXY(p.x, p.y);
+  setText('rv-ll', fmtLat(yToLat(ll.Y)) + ' ' + fmtLon(xToLon(ll.X)));
+  setText('rv-elev', Number.isFinite(p.z) ? p.z.toFixed(1) + ' m' : roverTerrain ? roverTerrain.z.toFixed(1) + ' m (' + roverTerrain.D.label + ')' : '—');
+  setText('rv-tilt', Number.isFinite(p.tilt) ? p.tilt.toFixed(1) + '° (pitch ' + p.pitch.toFixed(1) + '°, roll ' + p.roll.toFixed(1) + '°)'
+    : roverTerrain && roverTerrain.slope !== null ? roverTerrain.slope.toFixed(1) + '° (slope of the ground)' : '—');
+  setText('rv-head', p.hdg.toFixed(1) + '° (from north, clockwise)');
+  setText('rv-odo', (p.odo || 0).toFixed(1) + ' m since landing');
+  const drv = n ? earth.heard[n - 1].L : null, before = n > 1 ? earth.heard[n - 2].L.res.end.odo : 0;
+  setText('rv-drive', drv ? drv.name + ', sol ' + solAt(drv.exec) + ': ' + (drv.res.end.odo - before).toFixed(1) + ' m, ' + (drv.res.stop ? 'stopped early (' + drv.res.stop.code + ')' : 'complete') : 'None yet');
   setText('rv-sun', 'el ' + sun.alt.toFixed(1) + '° az ' + sun.az.toFixed(0) + '°' + (sun.alt < 0 ? ' · night' : ''));
-  setText('rv-earth', 'el ' + earth.alt.toFixed(1) + '° az ' + earth.az.toFixed(0) + '°' + (earth.alt < 0 ? ' · below the horizon' : ''));
+  setText('rv-earth', 'el ' + eAlt.alt.toFixed(1) + '° az ' + eAlt.az.toFixed(0) + '°' + (eAlt.alt < 0 ? ' · below the horizon' : ''));
   setText('rv-hga', w && w.kind === 'dte' ? 'Tracking Earth' : 'Stowed');
   setText('rv-uhf', w && w.kind === 'uhf' ? 'Transmitting to ' + w.orbiter.id : 'Idle');
   let last = null;
@@ -1375,12 +1936,26 @@ function updateComms(now) {
   }).join('');
   if (shown.get('windows') !== html) { shown.set('windows', html); $('windows').innerHTML = html || '<li class="note">No windows predicted in the next two sols.</li>'; }
 }
+// The log: predicted events at the rover, what was sent from Earth, and the rover's own event reports (EVRs). An
+// EVR joins the log when its data reaches Earth (its earth received time), hours after it happened on Mars.
+function logItems(now) {
+  const items = sched.events.filter((e) => e.t <= now).concat(jumps.filter((j) => j.t <= now));
+  for (const L of loads) {
+    if (L.sent <= now) items.push({ t: L.sent, kind: 'cmd', text: 'Sent command load ' + L.name + ' (' + L.cmds.length + ' command' + (L.cmds.length > 1 ? 's' : '') + ') for the X-band window of ' + L.dish });
+    if (L.radiate <= now) items.push({ t: L.radiate, kind: 'cmd', text: L.dish + ' at ' + L.station + ' radiates ' + L.name + '; the rover hears it in ' + fmtDur((L.arrive - L.radiate) / 1000) });
+  }
+  for (const { L, ps } of earth.heard) {
+    L.res.evrs.forEach((v, i) => items.push({ t: ps.onEarth, scet: v.t, seq: i, kind: v.lvl === 'WARNING_HI' ? 'evr-warn' : 'evr', text: v.text, via: ps.orbiter.id }));
+  }
+  return items.sort((a, b) => b.t - a.t || (b.scet || 0) - (a.scet || 0) || (b.seq || 0) - (a.seq || 0)).slice(0, 150);
+}
 function updateLog(now) {
-  const items = sched.events.filter((e) => e.t <= now).concat(jumps.filter((j) => j.t <= now)).sort((a, b) => b.t - a.t).slice(0, 80);
-  const key = items.length ? items[0].t + ':' + items.length : 'none';
+  const items = logItems(now), key = items.length ? items[0].t + ':' + items.length : 'none';
   if (shown.get('log') === key) return;
   shown.set('log', key);
-  $('log').innerHTML = items.map((e) => '<li><span class="t">' + fmtDOY(e.t) + '<span>' + fmtSolTime(solAt(e.t), lmst(e.t)) + '</span></span><span class="k-' + e.kind + '">' + esc(e.text) + '</span></li>').join('');
+  $('log').innerHTML = items.map((e) => '<li><span class="t">' + fmtDOY(e.t) + '<span>' + fmtSolTime(solAt(e.t), lmst(e.t)) + '</span></span><span class="k-' + e.kind + '">' + esc(e.text)
+    + (e.scet !== undefined ? '<span class="lag">at the rover ' + fmtSolTime(solAt(e.scet), lmst(e.scet)) + ', ' + fmtDur((e.t - e.scet) / 1000) + ' earlier; via ' + e.via + '</span>' : '')
+    + '</span></li>').join('');
 }
 function drawTimeline(now) {
   const c = $('timeline'), dpr = sizeCanvas(c), W = c.clientWidth, H = c.clientHeight;
@@ -1413,6 +1988,7 @@ function drawTimeline(now) {
     else e3 = block(w.start, w.end, 3, w.orbiter.color, w.orbiter.id, e3);
   }
   for (const s of sched.awake) block(s.a, s.b, 4, '#7f93a6', '', 0);
+  for (const ld of loads) block(ld.exec, ld.nominal.end, 4, '#ffb02e', 'drive', 0);   // as planned: Earth can't know better
   // LMST hours along the top, with the sol boundaries; every 6 hours where 3 would crowd them.
   ctx.textAlign = 'center'; ctx.font = '10px ' + MONO;
   const every = (R - L) / 24 < 24 ? 6 : 3;
@@ -1447,17 +2023,121 @@ function drawTimeline(now) {
   ctx.textAlign = 'start';
   return true;
 }
+// The drive plan panel, and the plan bar on the map.
+const NO_TERRAIN = "There's no elevation model there, so the rover can't plan a drive to it.";
+const onTerrain = (X, Y) => DTMS.some((D) => D.ready && inBounds(D.bounds, X, Y));
+function planNote(text) { planMsg = text ? { text, t: performance.now() } : null; updatePlan(clock.now()); }
+function planChanged() { preview = null; renderPlan(); requestRender(); saveState(); }
+function addWaypoint(X, Y, now) {
+  if (pendingLoad(now)) return planNote('A drive is on its way. Plan the next one when its results are in.');
+  if (plan.wps.length >= WP_MAX) return planNote('A plan can have at most ' + WP_MAX + ' waypoints.');
+  if (!onTerrain(X, Y)) return planNote(NO_TERRAIN);
+  const p = xyToSite(X, Y), from = plan.wps.length ? plan.wps[plan.wps.length - 1] : earth.pose, leg = Math.hypot(p.x - from.x, p.y - from.y);
+  if (leg > LEG_MAX) return planNote('That leg would be ' + Math.round(leg) + ' m. Keep each leg under ' + LEG_MAX + ' m.');
+  plan.wps.push({ x: +p.x.toFixed(2), y: +p.y.toFixed(2), mode: plan.wps.length ? plan.wps[plan.wps.length - 1].mode : 'VO' });
+  planNote(null); planChanged();
+}
+function setPlanMode(on) {
+  planMode = on;
+  mapCanvas.classList.toggle('planning', on);
+  $('plan-mode').setAttribute('aria-pressed', String(on));
+  $('pl-mode').textContent = on ? 'Stop planning' : 'Plan on the map';
+  if (on && tab !== 'map' && matchMedia('(max-width: 899px)').matches) { tab = 'map'; showTab(); }
+  if (on && view.mpp > 1) { const p = siteToXY(earth.pose.x, earth.pose.y); goTo(p.X, p.Y, 0.2); }
+  updatePlan(clock.now());
+}
+const planLength = () => { let prev = earth.pose, d = 0; for (const w of plan.wps) { d += Math.hypot(w.x - prev.x, w.y - prev.y); prev = w; } return d; };
+// The parts of the panel that change only when the plan does: redrawing them while someone types would lose focus.
+function renderPlan() {
+  let prev = earth.pose;
+  $('pl-wps').innerHTML = plan.wps.map((w, i) => {
+    const d = Math.hypot(w.x - prev.x, w.y - prev.y);
+    prev = w;
+    return '<li><span class="n">' + (i + 1) + '</span><span class="xy">x ' + signed(w.x) + ' y ' + signed(w.y) + ' · ' + d.toFixed(1) + ' m</span>'
+      + '<select data-i="' + i + '" aria-label="How to drive to waypoint ' + (i + 1) + '">' + Object.keys(MODES).map((m) => '<option' + (m === w.mode ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>'
+      + '<button type="button" data-del="' + i + '" aria-label="Remove waypoint ' + (i + 1) + '">×</button></li>';
+  }).join('');
+  $('pl-start').value = String(plan.startH);
+  $('pl-end').value = plan.endHdg === null ? '' : String(plan.endHdg);
+  $('pl-tilt').value = String(plan.tilt); $('pl-slip').value = String(plan.slip); $('pl-limit').value = String(plan.limit);
+  const cmds = planCommands(plan);
+  $('pl-seq').textContent = cmds.length ? '; sandbox drive, ' + planLength().toFixed(1) + ' m, at ' + pad(plan.startH) + ':00 LMST\n; limits: tilt ' + plan.tilt + '°, slip ' + plan.slip + '%, ' + plan.limit + ' min\n'
+    + '; waypoints are met within ' + WP_TOL + ' m\n' + cmds.map((c, i) => pad(i + 1) + ' ' + cmdText(c)).join('\n') : '';
+  const pv = preview && preview.key === planKey(earth.pose) ? preview : null, out = [];
+  if (pv) {
+    const r = pv.res, lm = (t) => fmtHours(lmst(t)) + ' LMST';
+    if (pv.up) out.push('<p>Goes up with ' + esc(pv.up.w.dish) + ' (' + pv.up.w.station.name + ') for sol ' + solAt(pv.up.arrive) + '. Predicted drive: ' + lm(pv.ex.t0) + ' to ' + lm(r.end.t) + ', '
+      + (r.end.odo - (pv.from.odo || 0)).toFixed(1) + ' m, steepest tilt ' + r.maxTilt.toFixed(1) + '°.</p>');
+    else out.push('<p class="bad">There is no X-band window in the next 30 sols, so this can\'t be sent.</p>');
+    if (r.stop) out.push('<p class="bad">Predicted to stop early: ' + esc(r.stop.text) + '.</p>');
+    for (const g of r.legs) if (g.ok && g.mode === 'BLIND' && g.miss > 1) out.push('<p class="warn">Waypoint ' + g.wp + ' (blind): ends ' + g.miss.toFixed(1) + ' m from it, from slip the rover won\'t notice.</p>');
+    const detours = r.evrs.filter((v) => v.text.startsWith('AutoNav:')).length;
+    if (detours) out.push('<p>AutoNav steers around hazards ' + detours + ' time' + (detours > 1 ? 's' : '') + '.</p>');
+    out.push('<p>This is the best guess, without the random slip and drift of the real drive.</p>');
+  }
+  $('pl-sim').innerHTML = out.join('');
+}
+const setDisabled = (id, v) => { if ($(id).disabled !== v) $(id).disabled = v; };
+function updatePlan(now) {
+  const pend = pendingLoad(now), pv = !!preview && preview.key === planKey(earth.pose), n = plan.wps.length;
+  let chip = 'READY', cls = 'ready', text = planMode ? 'Tap the map to add waypoints, starting from the rover. Drag a waypoint to move it.' : 'Plan the next drive: press "Plan on the map", then tap waypoints on the map.';
+  if (pend) { const s = loadStatus(pend, now); chip = s.chip; cls = 'plan'; text = s.text; }
+  else if (planBusy) { chip = 'WORKING'; cls = 'plan'; text = 'Loading the terrain along the route…'; }
+  else if (pv) { chip = 'SIMULATED'; text = 'Check the predicted path on the map (colored by tilt), then send it.'; }
+  else if (n) { chip = 'DRAFT'; cls = 'plan'; text = n + ' waypoint' + (n > 1 ? 's' : '') + ', ' + planLength().toFixed(1) + ' m. Simulate the plan before sending it.'; }
+  setText('pl-chip', chip);
+  $('pl-chip').className = 'chip ' + cls;
+  setText('pl-state', text);
+  if (planMsg && performance.now() - planMsg.t > 10000) planMsg = null;
+  setText('pl-msg', planMsg ? planMsg.text : '');
+  const canRun = n > 0 && !pend && !planBusy, canSend = canRun && pv && !!preview.up;
+  for (const id of ['pl-run', 'pb-run']) setDisabled(id, !canRun);
+  for (const id of ['pl-send', 'pb-send']) setDisabled(id, !canSend);
+  setDisabled('pl-clear', !n || planBusy);
+  setDisabled('pb-undo', !n || planBusy || !!pend);
+  if ($('planbar').hidden === planMode) $('planbar').hidden = !planMode;
+  setText('pb-text', planMsg ? planMsg.text : pend ? pend.name + ': ' + chip.toLowerCase() : n ? chip.toLowerCase() + ': ' + n + ' wp, ' + planLength().toFixed(0) + ' m' : 'Tap the map to add waypoints');
+}
+async function planAction(what, fn) {
+  if (planBusy) return;
+  planBusy = true; updatePlan(clock.now());
+  try { await fn(clock.now()); planNote(null); } catch (e) { warn(what, e); planNote("Couldn't " + what + ': ' + (e && e.message ? e.message : e)); }
+  planBusy = false; renderPlan(); requestRender(); saveState(); tick();
+}
+const doSimulate = () => planAction('simulate the drive', async (now) => { preview = await simulatePlan(now); });
+const doSend = () => planAction('send the drive', async (now) => { await sendPlan(now); setPlanMode(false); });
+function setupPlan() {
+  $('pl-start').innerHTML = START_HOURS.map((h) => '<option value="' + h + '">' + pad(h) + ':00</option>').join('');
+  $('pl-wps').addEventListener('change', (e) => { const w = plan.wps[Number(e.target.dataset.i)]; if (w && MODES[e.target.value]) { w.mode = e.target.value; planChanged(); } });
+  $('pl-wps').addEventListener('click', (e) => { const b = e.target.closest('button[data-del]'); if (b) { plan.wps.splice(Number(b.dataset.del), 1); planChanged(); } });
+  for (const [id, key, lo, hi] of [['pl-tilt', 'tilt', 5, 30], ['pl-slip', 'slip', 10, 90], ['pl-limit', 'limit', 10, 240]]) {
+    $(id).addEventListener('change', () => { const v = Number($(id).value); if ($(id).value !== '' && Number.isFinite(v)) plan[key] = clamp(Math.round(v), lo, hi); planChanged(); });
+  }
+  $('pl-end').addEventListener('change', () => { const v = $('pl-end').value.trim(); plan.endHdg = v === '' || !Number.isFinite(Number(v)) ? null : mod(Math.round(Number(v)), 360); planChanged(); });
+  $('pl-start').addEventListener('change', () => { plan.startH = Number($('pl-start').value); planChanged(); });
+  $('pl-mode').addEventListener('click', () => setPlanMode(!planMode));
+  $('plan-mode').addEventListener('click', () => setPlanMode(!planMode));
+  $('pb-done').addEventListener('click', () => setPlanMode(false));
+  $('pb-undo').addEventListener('click', () => { plan.wps.pop(); planChanged(); });
+  $('pl-clear').addEventListener('click', () => { plan.wps = []; plan.endHdg = null; planChanged(); });
+  for (const id of ['pl-run', 'pb-run']) $(id).addEventListener('click', doSimulate);
+  for (const id of ['pl-send', 'pb-send']) $(id).addEventListener('click', doSend);
+}
 function showTab() {
   document.body.dataset.tab = tab;
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
   requestRender(); lastTimeline = -Infinity;
 }
-let lastTimeline = -Infinity;
+let lastTimeline = -Infinity, earth = { pose: HOME, ert: -Infinity, heard: [] }, earthKey = '';
 function tick() {
   const now = clock.now();
   ensureSchedule(now);
+  earth = earthView(now);
+  const key = earth.heard.length + ':' + loads.length + ':' + (pendingLoad(now) ? 1 : 0);
+  if (key !== earthKey) { earthKey = key; renderPlan(); requestRender(); lastTimeline = -Infinity; }
   updateClock(now);
   updateRover(now);
+  updatePlan(now);
   updateComms(now);
   updateLog(now);
   if (performance.now() - lastTimeline > 5000 && drawTimeline(now)) lastTimeline = performance.now();
@@ -1470,7 +2150,9 @@ function setupUI() {
     lastTimeline = -Infinity; tick(); saveState();
   });
   $('realtime').addEventListener('click', () => {
-    const from = clock.now();
+    const from = clock.now(), future = loads.filter((L) => L.sent > Date.now()).length;
+    if (future && !confirm('Going back to real time undoes ' + future + ' command load' + (future > 1 ? 's' : '') + ' sent from the future, and puts the rover back where it was then. Go back?')) return;
+    dropLoadsAfter(Date.now());
     clock.offset = 0;
     jumps.push({ t: clock.now(), kind: 'skip', text: 'Sim clock set back to real time, from ' + fmtDOY(from) });
     lastTimeline = -Infinity; tick(); saveState();
@@ -1654,6 +2336,65 @@ async function selfTest() {
     ok(parseWaypoints({ features: [{ properties: { lon: null, lat: null } }] }).length === 0, 'a waypoint with no position is skipped, not put at 0°, 0°');
     const paths = parseTraverse({ features: [{ geometry: { type: 'LineString', coordinates: [[77.45, 18.44, -2569], [null, null], [77.46, 18.45, -2570]] } }, { geometry: { type: 'Point', coordinates: [0, 0] } }] });
     ok(paths.length === 1 && paths[0].length === 4, 'NASA traverse lines parse, skipping points with no position', paths.length && paths[0].length);
+    // Driving, on made-up ground: flat, ramps of a set slope, and rocks placed by hand.
+    const flat = () => 0, none = () => [], ramp = (deg) => (x) => x * Math.tan(deg * DEG);
+    const rocksOf = (list) => (x, y, r) => list.filter((k) => Math.hypot(k.x - x, k.y - y) <= r + k.d / 2);
+    const go = (x, y, mode) => ({ op: 'GOTO_WP', wp: 1, x, y, mode, tol: 0.5 });
+    const drive = (cmds, from, o) => simulateDrive(cmds, from, { T: flat, rocks: none, t0: T0, tilt: 20, slip: 0.4, limit: 3600, nominal: true, ...o });
+    const vo = drive([go(10, 0, 'VO')], { x: 0, y: 0, hdg: 90 });
+    ok(!vo.stop && Math.hypot(vo.end.x - 10, vo.end.y) <= 0.5, 'a visual odometry drive on flat ground ends within 0.5 m of its waypoint', JSON.stringify(vo.end));
+    near((vo.end.t - T0) / 1000, 90 + 10 / MODES.VO.speed, 2, 'it takes a 90° turn at 1°/s and 10 m at 3.5 cm/s, in seconds');
+    ok(vo.end.drive === 1 && vo.samples.length >= 9 && vo.evrs.some((v) => v.text.startsWith('Drive complete')), 'the drive counts on the RMC, samples its path about each metre and reports when done', vo.samples.length);
+    const slipAt12 = slipFor(12), blind = drive([go(20, 0, 'BLIND')], { x: 0, y: 0, hdg: 0 }, { T: ramp(12) });
+    near(blind.end.x, 20 * (1 - slipAt12), 0.05, 'a blind drive up a 12° ramp falls short by the slip, m');
+    near(blind.legs[0].miss, 20 * slipAt12, 0.05, 'and reports how far from the waypoint it ended, m');
+    const voUp = drive([go(20, 0, 'VO')], { x: 0, y: 0, hdg: 0 }, { T: ramp(12) });
+    ok(!voUp.stop && voUp.legs[0].miss <= 0.5, 'visual odometry makes up for the slip and gets there', voUp.legs[0].miss.toFixed(2));
+    ok(drive([go(20, 0, 'VO')], { x: 0, y: 0, hdg: 0 }, { T: ramp(18) }).stop.code === 'SLIP', 'too much slip stops a visual odometry drive');
+    const steep = drive([go(20, 0, 'BLIND')], { x: 0, y: 0, hdg: 0 }, { T: (x) => Math.max(0, x - 5) * Math.tan(25 * DEG), slip: 0.9 });
+    ok(steep.stop && steep.stop.code === 'TILT' && steep.end.x > 4 && steep.end.x < 8, 'driving onto a 25° slope stops at the 20° tilt limit', steep.stop && steep.stop.code + ' at x ' + steep.end.x.toFixed(2));
+    const boulder = rocksOf([{ key: 'b', x: 5, y: 1.15, d: 0.8, h: 0.4 }]);
+    const hit = drive([go(10, 0, 'BLIND')], { x: 0, y: 0, hdg: 0 }, { rocks: boulder });
+    ok(hit.stop && hit.stop.code === 'SUSPENSION' && /right front/.test(hit.stop.text), 'a blind drive into a 40 cm rock stops on the suspension limits', hit.stop && hit.stop.text);
+    const around = drive([go(10, 0, 'AUTONAV')], { x: 0, y: 0, hdg: 0 }, { rocks: boulder });
+    ok(!around.stop && around.legs[0].miss <= 0.5 && around.evrs.some((v) => v.text.startsWith('AutoNav:')), 'AutoNav steers around the same rock and gets there', around.stop ? around.stop.text : around.legs[0].miss.toFixed(2));
+    const ring = rocksOf(Array.from({ length: 24 }, (_, i) => ({ key: 'r' + i, x: 3.5 * Math.cos(i * 15 * DEG), y: 3.5 * Math.sin(i * 15 * DEG), d: 0.8, h: 0.4 })));
+    const boxed = drive([go(10, 0, 'AUTONAV')], { x: 0, y: 0, hdg: 0 }, { rocks: ring });
+    ok(boxed.stop && boxed.stop.code === 'NO_PATH', 'AutoNav stops when every way out is blocked', boxed.stop && boxed.stop.code);
+    const real = (seed) => drive([go(30, 0, 'BLIND')], { x: 0, y: 0, hdg: 0 }, { T: ramp(8), nominal: false, seed });
+    ok(JSON.stringify(real(42)) === JSON.stringify(real(42)) && real(42).end.y !== real(43).end.y, 'a real drive is random, but repeats exactly for the same seed');
+    const planeAtt = attitude((x, y) => x * Math.tan(10 * DEG) + y * Math.tan(5 * DEG), none, 0, 0, 0);
+    near(planeAtt.pitch, 10, 0.01, 'pitch of the rover facing up a plane, degrees');
+    near(planeAtt.roll, 5, 0.01, 'roll of the rover across the same plane, degrees');
+    // The modeled rock field.
+    let rocks = 0, tall = 0, scoured = 0;
+    for (let i = -50; i < 50; i++) for (let j = -50; j < 50; j++) { const k = rockInCell(i, j); if (k) { rocks++; if (k.h > ROCK_HAZARD) tall++; if (Math.hypot(k.x, k.y) < SCOUR) scoured++; } }
+    ok(rocks > 1300 && rocks < 1700 && tall > 50 && tall < 150 && scoured === 0, 'about one rock in 27 m², one in 16 a hazard, none on the landing spot', rocks + ' rocks, ' + tall + ' tall, ' + scoured + ' scoured');
+    ok(JSON.stringify(rockInCell(7, -3)) === JSON.stringify(rockInCell(7, -3)) && rocksNear(0, 0, 3).length === 0, 'rocks stay where they are');
+    // Commanding.
+    const sx = xyToSite(siteToXY(12.5, -3.25).X, siteToXY(12.5, -3.25).Y);
+    ok(Math.abs(sx.x - 12.5) < 1e-6 && Math.abs(sx.y + 3.25) < 1e-6, 'site frame to map and back', JSON.stringify(sx));
+    const cmds = planCommands({ wps: [{ x: 1, y: -2, mode: 'VO' }, { x: 3, y: 0.5, mode: 'AUTONAV' }], endHdg: 90 });
+    ok(cmds.map(cmdText).join('|') === 'GOTO_WP wp1 x=+1.00 y=-2.00 mode=VO|GOTO_WP wp2 x=+3.00 y=+0.50 mode=AUTONAV|TURN_ABS hdg=90.0' && cmds[0].tol === WP_TOL, 'waypoints become a command sequence', cmds.map(cmdText).join('|'));
+    const w0 = S.dte[1], early = findUplink(w0.start - w0.owlt - HOUR), mid = findUplink(w0.start - w0.owlt + MIN), late = findUplink(w0.end - w0.owlt);
+    ok(early.w === w0 && early.radiate === w0.start - w0.owlt && early.arrive === w0.start + RADIATE, 'a load sent early radiates as the window opens and arrives a light time later');
+    ok(mid.w === w0 && mid.radiate === w0.start - w0.owlt + MIN, 'a load sent during the window radiates at once');
+    ok(late.w !== w0 && late.w.sol > w0.sol, "a load that misses the window waits for the next sol's");
+    const ex = execTimes(lmstToMs(w0.sol, 9.5), plan);
+    ok(ex.t0 === lmstToMs(w0.sol, plan.startH) && ex.limit === plan.limit * 60, 'a drive starts at its planned local time', fmtHours(lmst(ex.t0)));
+    const ex2 = execTimes(lmstToMs(w0.sol, 15.5), plan);
+    ok(ex2.t0 === lmstToMs(w0.sol, 15.5) + EXEC_AFTER && Math.abs(ex2.limit - (SLEEP_H - 15.5) * 3600 * SOL_DAYS + EXEC_AFTER / 1000) < 1, 'a late load drives soon after it arrives, until the rover sleeps', fmtDur(ex2.limit));
+    const keep = [loads, deliveryCache], gen = lmstToMs(w0.sol, 12);
+    try {
+      loads = [{ id: 1, name: 'drv_00001', sent: gen - 5 * HOUR, radiate: gen - 4 * HOUR, arrive: gen - 4 * HOUR, exec: gen - HOUR, nominal: { end: gen }, cmds: [], res: { samples: [], evrs: [], end: { ...HOME, t: gen, x: 5, odo: 5, drive: 1 } } }];
+      deliveryCache = null;
+      const ps = deliveries().get('1:tlm'), first = nextPassAfter(gen);
+      ok(ps && ps === first && ps.start >= gen, "a drive's data goes down on the next relay pass", ps && fmtHours(lmst(ps.start)));
+      ok(earthView(ps.onEarth - 1000).pose === HOME && pendingLoad(ps.onEarth - 1000) === loads[0], 'until it reaches Earth, Earth knows the old pose and the drive is pending');
+      ok(earthView(ps.onEarth).pose.x === 5 && !pendingLoad(ps.onEarth), 'then Earth has the new pose');
+      ok(dropLoadsAfter(gen - 6 * HOUR) === 1 && loads.length === 0, 'going back in time undoes loads sent later');
+    } finally { [loads, deliveryCache] = keep; }
+    ok(validLoad({ id: 1, sent: 1, radiate: 2, arrive: 3, exec: 4, cmds: [], nominal: {}, res: { samples: [], evrs: [], end: { t: 5 } } }) && !validLoad({ id: 1 }) && !validLoad(null), 'saved loads are checked before use');
     // The COG reader, against files built here, as classic TIFF and BigTIFF.
     for (const big of [false, true]) {
       await cogRoundTrip({ big, name: '16-bit image, predictor 2, Deflate', bits: 16, fmt: 1, predictor: 2, compression: 8 }, ok);
@@ -1691,6 +2432,7 @@ window.addEventListener('hashchange', runTestsIfRequested);
 loadState();
 setupUI();
 setupMap();
+setupPlan();
 showTab();
 tick();
 setInterval(tick, 250);
